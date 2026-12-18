@@ -124,7 +124,7 @@ export const refreshAccess = async (req, res) => {
     const user = await User.findOneAndUpdate(
       { _id: payload.userId, refreshToken },
       { $set: { refreshToken: newRefreshToken } },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     );
     if (!user) {
       return res.status(401).json({ message: "Invalid refresh token" });
@@ -177,7 +177,7 @@ export const addYoutubeLink = async (req, res) => {
     const user = await User.findByIdAndUpdate(
       userId,
       { $addToSet: { playlist: videoId } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!user) {
@@ -204,7 +204,7 @@ export const removeYoutubeLink = async (req, res) => {
     const user = await User.findByIdAndUpdate(
       userId,
       { $pull: { playlist: videoId } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!user) {

@@ -63,7 +63,10 @@ const getIceServers = async (userId) => {
     try {
       return { iceServers: await getMeteredIceServers(), error: null };
     } catch (error) {
-      console.error("Failed to load Metered TURN credentials:", error.name);
+      const message = typeof error?.message === "string"
+        ? error.message.replace(/apiKey=[^\s&]*/gi, "apiKey=[REDACTED]").slice(0, 200)
+        : error?.name || "Unknown error";
+      console.error("Failed to load Metered TURN credentials:", message);
       return {
         iceServers: defaultIceServers,
         error: "Could not load Metered TURN credentials. Check the backend environment settings.",
