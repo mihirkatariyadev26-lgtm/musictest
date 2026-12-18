@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music App Backend — Block Diagram</title>
+  <style>
+    :root {
+      --ink: #000;
+      --paper: #fff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: Arial, Helvetica, sans-serif;
+      line-height: 1.45;
+    }
+
+    header, main {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 22px;
+    }
+
+    header {
+      border-bottom: 3px solid var(--ink);
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 28px;
+    }
+
+    h2 {
+      margin: 28px 0 10px;
+      padding-bottom: 4px;
+      border-bottom: 2px solid var(--ink);
+      font-size: 18px;
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--ink);
+      font-size: 15px;
+    }
+
+    p { margin: 6px 0; }
+
+    code, .mono {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12.5px;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: stretch;
+      gap: 12px;
+    }
+
+    .block {
+      flex: 1 1 240px;
+      min-width: 220px;
+      border: 2px solid var(--ink);
+      background: var(--paper);
+      padding: 12px;
+    }
+
+    .block.dashed { border-style: dashed; }
+
+    .arrow {
+      align-self: center;
+      font-size: 26px;
+      font-weight: 800;
+    }
+
+    .down {
+      margin: 8px 0;
+      text-align: center;
+      font-size: 26px;
+      font-weight: 800;
+    }
+
+    .tag {
+      display: inline-block;
+      margin: 3px 3px 0 0;
+      padding: 1px 6px;
+      border: 1px solid var(--ink);
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+    }
+
+    ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+    }
+
+    li { margin: 3px 0; }
+
+    .note {
+      margin-top: 18px;
+      padding: 10px;
+      border: 2px dashed var(--ink);
+    }
+
+    @media (max-width: 800px) {
+      .block { min-width: 100%; }
+      .arrow { transform: rotate(90deg); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Music App Backend — Block Diagram</h1>
+    <p>Black-and-white block view of the current Express + Socket.IO backend.</p>
+    <p class="mono">index.js → routes → controllers → models → MongoDB&nbsp;&nbsp;|&nbsp;&nbsp;socket/index.js → roomStore.js</p>
+  </header>
+
+  <main>
+    <h2>1. Top-level blocks</h2>
+    <div class="row">
+      <div class="block">
+        <h3>Client app</h3>
+        <ul>
+          <li>REST calls: register, login, rooms, youtube-link</li>
+          <li>Socket.IO: join room, mode, play source, next, sync, WebRTC signaling</li>
+          <li>Owns YouTube player + real voice media</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>index.js</h3>
+        <ul>
+          <li><code>dotenv.config()</code></li>
+          <li>Express JSON + CORS (<code>CLIENT_URL</code>)</li>
+          <li>Mounts <code>/api/users</code>, <code>/api/rooms</code></li>
+          <li>Creates HTTP server + <code>initSocket(httpServer)</code></li>
+          <li>Connects MongoDB via <code>MONGODB_URI</code></li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>MongoDB</h3>
+        <ul>
+          <li><strong>User</strong>: email, hashed password, playlist, refreshToken</li>
+          <li><strong>Room</strong>: history + live settings</li>
+          <li>Source of truth for rooms</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="down">↓</div>
+
+    <div class="row">
+      <div class="block">
+        <h3>routes/</h3>
+        <span class="tag">/api/users</span>
+        <span class="tag">/api/rooms</span>
+        <ul>
+          <li><code>user.routes.js</code> → user.controller</li>
+          <li><code>room.routes.js</code> → room.controller</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>controllers/</h3>
+        <ul>
+          <li><code>user.controller.js</code>: auth + playlist</li>
+          <li><code>room.controller.js</code>: create/fetch room</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>models/</h3>
+        <ul>
+          <li><code>User.js</code></li>
+          <li><code>Room.js</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="down">↓</div>
+
+    <div class="row">
+      <div class="block dashed">
+        <h3>socket/index.js</h3>
+        <ul>
+          <li>Refresh-token auth middleware</li>
+          <li>Room join / mode / play source / next</li>
+          <li>Music sync relay</li>
+          <li>WebRTC signaling relay</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block dashed">
+        <h3>socket/roomStore.js</h3>
+        <ul>
+          <li>In-memory presence only</li>
+          <li>Max 2 active participants</li>
+          <li>Resets on restart</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>DB again</h3>
+        <ul>
+          <li>Room settings saved on change</li>
+          <li><code>currentVideoId</code> updated on next</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>2. REST + auth blocks</h2>
+    <div class="row">
+      <div class="block">
+        <h3>Register / Login</h3>
+        <p class="mono">POST /api/users/register<br>POST /api/users/login</p>
+        <ul>
+          <li>Register: <code>bcrypt.hash</code> → User → refresh JWT</li>
+          <li>Login: <code>bcrypt.compare</code> → refresh JWT</li>
+          <li>JWT TTL: <code>15d</code>, stored in <code>User.refreshToken</code></li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Refresh / Logout</h3>
+        <p class="mono">POST /api/users/refresh-token<br>POST /api/users/logout</p>
+        <ul>
+          <li>Refresh: verify JWT → match stored token → rotate</li>
+          <li>Logout: clear <code>refreshToken</code></li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>YouTube link</h3>
+        <p class="mono">POST /api/users/:userId/youtube-link</p>
+        <ul>
+          <li>Body: <code>{ link }</code></li>
+          <li>Regex extracts 11-char video ID</li>
+          <li><code>$addToSet</code> into <code>User.playlist</code></li>
+          <li>No URL/links array is stored</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="down">↓</div>
+
+    <div class="row">
+      <div class="block">
+        <h3>Room create</h3>
+        <p class="mono">POST /api/rooms</p>
+        <ul>
+          <li>Body: <code>{ hostUserId }</code></li>
+          <li>Generate unique 8-char <code>roomCode</code></li>
+          <li>Save <code>Room</code> with host</li>
+          <li>Return <code>shareUrl</code>: <code>/room/:roomCode</code></li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Room lookup</h3>
+        <p class="mono">GET /api/rooms/:roomCode</p>
+        <ul>
+          <li>Find room in DB</li>
+          <li>Populate host + guest email/playlist</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block dashed">
+        <h3>Caveat</h3>
+        <ul>
+          <li>No REST auth middleware yet</li>
+          <li><code>hostUserId</code> is trusted temporarily</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>3. Socket room + playback flow</h2>
+    <div class="row">
+      <div class="block">
+        <h3>Connect</h3>
+        <ul>
+          <li>Auth via <code>handshake.auth.refreshToken</code></li>
+          <li>Or <code>Authorization: Bearer ...</code></li>
+          <li>Verify JWT + match <code>User.refreshToken</code></li>
+          <li>Server emits <code>socket:ready</code></li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Join room</h3>
+        <p class="mono event">room:join { roomCode }</p>
+        <ul>
+          <li>Load Room from DB</li>
+          <li>Host already set; first other user becomes guest</li>
+          <li>Third user → <code>room:full</code></li>
+          <li>Build shuffled <code>mixPlaylist</code> when both present</li>
+          <li>Emit <code>room:joined</code> / <code>room:user-joined</code></li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Controls</h3>
+        <p class="mono event">room:mode { mode }<br>room:play-source { playSource }</p>
+        <ul>
+          <li><code>mode</code>: <code>music</code> or <code>voice</code></li>
+          <li><code>playSource</code>: <code>host</code> | <code>guest</code> | <code>mix</code></li>
+          <li>Saved to Room DB</li>
+          <li>Broadcast: <code>room:mode-changed</code>, <code>room:play-source-changed</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="down">↓</div>
+
+    <div class="row">
+      <div class="block">
+        <h3>Next track</h3>
+        <p class="mono event">music:next { roomCode, reason }</p>
+        <ul>
+          <li><code>reason</code>: <code>ended</code> | <code>next</code> | <code>manual</code></li>
+          <li><code>host</code>/<code>guest</code>: sequential from that playlist</li>
+          <li><code>mix</code>: random from combined pool on demand</li>
+          <li>Update <code>currentVideoId</code> in DB</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Selected</h3>
+        <p class="mono event">music:track-selected</p>
+        <ul>
+          <li><code>videoId</code></li>
+          <li><code>playSource</code></li>
+          <li><code>reason</code></li>
+          <li><code>serverTime</code></li>
+          <li>Full room snapshot</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Sync relay</h3>
+        <p class="mono event">music:play | pause | seek | state</p>
+        <ul>
+          <li>Server adds <code>serverTime</code></li>
+          <li>Relays to the other user</li>
+          <li>Client keeps player in sync</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="down">↓</div>
+
+    <div class="row">
+      <div class="block dashed">
+        <h3>Voice mode</h3>
+        <ul>
+          <li><code>room:mode { mode: "voice" }</code></li>
+          <li>Server only relays WebRTC signaling</li>
+          <li>Actual voice travels P2P</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block dashed">
+        <h3>Signaling events</h3>
+        <p class="mono event">webrtc:offer<br>webrtc:answer<br>webrtc:ice-candidate</p>
+        <ul>
+          <li>Payload includes <code>roomCode</code></li>
+          <li>Relayed to the other participant only</li>
+        </ul>
+      </div>
+      <div class="arrow">→</div>
+      <div class="block">
+        <h3>Leave / disconnect</h3>
+        <p class="mono event">room:leave<br>disconnect</p>
+        <ul>
+          <li>Remove from in-memory presence</li>
+          <li>Emit <code>room:user-left</code></li>
+          <li>Room history stays in MongoDB</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>4. State ownership</h2>
+    <div class="row">
+      <div class="block">
+        <h3>Persisted in MongoDB</h3>
+        <ul>
+          <li>Users + hashed passwords</li>
+          <li>User playlists (video IDs)</li>
+          <li>Room code, host, guest</li>
+          <li>Mode, play source, current video</li>
+          <li>Mix playlist snapshot + status</li>
+        </ul>
+      </div>
+      <div class="block dashed">
+        <h3>In-memory only</h3>
+        <ul>
+          <li>Active socket presence per room</li>
+          <li>2-user limit enforcement</li>
+          <li>Gone on server restart</li>
+        </ul>
+      </div>
+      <div class="block dashed">
+        <h3>Client-only</h3>
+        <ul>
+          <li>YouTube playback</li>
+          <li>Play/pause/seek application</li>
+          <li>Real WebRTC media stream</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>5. File map</h2>
+    <div class="row">
+      <div class="block">
+        <h3>Entry + config</h3>
+        <span class="tag">index.js</span>
+        <span class="tag">.env.example</span>
+        <span class="tag">package.json</span>
+      </div>
+      <div class="block">
+        <h3>HTTP layer</h3>
+        <span class="tag">routes/user.routes.js</span>
+        <span class="tag">routes/room.routes.js</span>
+        <span class="tag">controllers/user.controller.js</span>
+        <span class="tag">controllers/room.controller.js</span>
+      </div>
+      <div class="block">
+        <h3>Data + realtime</h3>
+        <span class="tag">models/User.js</span>
+        <span class="tag">models/Room.js</span>
+        <span class="tag">socket/index.js</span>
+        <span class="tag">socket/roomStore.js</span>
+      </div>
+    </div>
+
+    <div class="note">
+      <strong>Legend:</strong> solid box = persisted/executable path; dashed box = in-memory, transient, or client-owned.
+      Arrow = call, event, or data handoff. All colors are black and white only.
+    </div>
+  </main>
+</body>
+</html>
