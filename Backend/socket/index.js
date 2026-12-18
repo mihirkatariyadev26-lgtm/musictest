@@ -17,6 +17,29 @@ const getRefreshTokenSecret = () => {
 
 const defaultIceServers = [{ urls: "stun:stun.l.google.com:19302" }];
 
+const getMeteredErrorMessage = (error) => {
+  const message = typeof error?.message === "string" ? error.message : "";
+  const status = message.match(/^Metered returned HTTP (\d{3})$/)?.[1];
+  if (status === "401" || status === "403") {
+    return "Metered rejected the API key. Check METERED_TURN_API_KEY in the backend environment.";
+  }
+  if (status === "404") {
+    return "Metered app not found. Check METERED_TURN_APP_NAME in the backend environment.";
+  }
+  if (status === "429") {
+    return "Metered rate limit reached. Check the provider dashboard and try again later.";
+  }
+  if (status) return `Metered credentials request failed (HTTP ${status}).`;
+  if (error?.name === "AbortError") return "Metered credentials request timed out.";
+  if (message === "Set a valid Metered app name and API key") {
+    return "Set a valid Metered app name and API key in the backend environment.";
+  }
+  if (message === "Metered response did not contain a TURN server") {
+    return "Metered returned no TURN server. Check the app and relay settings.";
+  }
+  return "Could not reach Metered or parse its credentials. Check backend logs and provider settings.";
+};
+
 const getMeteredIceServers = async () => {
   const appName = (process.env.METERED_TURN_APP_NAME || "")
     .trim()
@@ -69,7 +92,7 @@ const getIceServers = async (userId) => {
       console.error("Failed to load Metered TURN credentials:", message);
       return {
         iceServers: defaultIceServers,
-        error: "Could not load Metered TURN credentials. Check the backend environment settings.",
+        error: getMeteredErrorMessage(error),
       };
     }
   }

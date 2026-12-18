@@ -12,6 +12,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
   const socketRef = useRef(null)
   const iceServersRef = useRef([{ urls: 'stun:stun.l.google.com:19302' }])
   const iceServersReadyRef = useRef(false)
+  const iceServerErrorRef = useRef('')
   const connectionRef = useRef(null)
   const senderRef = useRef(null)
   const microphoneRef = useRef(null)
@@ -98,9 +99,14 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
         if (connectionRef.current !== connection) return
         if (connection.connectionState === 'connected') {
           setVoiceReady(true)
+          iceServerErrorRef.current = ''
           setVoiceError('')
         } else if (connection.connectionState === 'failed') {
           setVoiceReady(false)
+          if (iceServerErrorRef.current) {
+            setVoiceError(iceServerErrorRef.current)
+            return
+          }
           const hasTurn = iceServersRef.current.some(({ urls }) => (
             (Array.isArray(urls) ? urls : [urls]).some((url) => /^turns?:/i.test(url))
           ))
@@ -109,7 +115,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
             : 'Voice connection failed. Configure a TURN relay in the backend environment for restrictive networks.')
         } else if (connection.connectionState === 'disconnected') {
           setVoiceReady(false)
-          setVoiceError('Voice connection interrupted. Reconnecting...')
+          setVoiceError(iceServerErrorRef.current || 'Voice connection interrupted. Reconnecting...')
         }
       }
       connectionRef.current = connection
@@ -343,6 +349,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
         ? iceServers
         : [{ urls: 'stun:stun.l.google.com:19302' }]
       iceServersReadyRef.current = true
+      iceServerErrorRef.current = iceServerError || ''
       setVoiceError(iceServerError || '')
       const pendingOffer = pendingOfferRef.current
       pendingOfferRef.current = null
