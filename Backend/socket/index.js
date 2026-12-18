@@ -15,11 +15,72 @@ const getRefreshTokenSecret = () => {
   return process.env.JWT_REFRESH_SECRET || "dev-refresh-secret-change-me";
 };
 
-const getIceServers = (userId) => {
+const defaultIceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+
+const getMeteredIceServers = async () => {
+  const appName = (process.env.METERED_TURN_APP_NAME || "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\.metered\.live\/?$/i, "");
+  const apiKey = process.env.METERED_TURN_API_KEY?.trim();
+  if (!appName && !apiKey) return null;
+  if (!appName || !apiKey || !/^[a-z0-9-]+$/i.test(appName)) {
+    throw new Error("Set a valid Metered app name and API key");
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = new URL(
+      `/api/v1/turn/credentials?apiKey=${encodeURIComponent(apiKey)}`,
+      `https://${appName}.metered.live`,
+    );
+    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) throw new Error(`Metered returned HTTP ${response.status}`);
+
+    const servers = await response.json();
+    const validServers = Array.isArray(servers) && servers.length > 0
+      && servers.every((server) => {
+        const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+        return urls.length > 0 && urls.every((serverUrl) => typeof serverUrl === "string");
+      });
+    const hasTurnServer = validServers && servers.some((server) => {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return urls.some((serverUrl) => /^turns?:/i.test(serverUrl));
+    });
+    if (!hasTurnServer) throw new Error("Metered response did not contain a TURN server");
+
+    return [...defaultIceServers, ...servers];
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const getIceServers = async (userId) => {
+  const meteredAppName = process.env.METERED_TURN_APP_NAME?.trim();
+  const meteredApiKey = process.env.METERED_TURN_API_KEY?.trim();
+  if (meteredAppName || meteredApiKey) {
+    try {
+      return { iceServers: await getMeteredIceServers(), error: null };
+    } catch (error) {
+      console.error("Failed to load Metered TURN credentials:", error.name);
+      return {
+        iceServers: defaultIceServers,
+        error: "Could not load Metered TURN credentials. Check the backend environment settings.",
+      };
+    }
+  }
+
   const iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
   const urls = (process.env.TURN_URLS || "").split(",").map((url) => url.trim()).filter(Boolean);
   const sharedSecret = process.env.TURN_SHARED_SECRET;
-  if (!urls.length || !sharedSecret) return iceServers;
+  if (!urls.length && !sharedSecret) return { iceServers, error: null };
+  if (!urls.length || !sharedSecret) {
+    return {
+      iceServers,
+      error: "Coturn requires both TURN_URLS and TURN_SHARED_SECRET.",
+    };
+  }
 
   const configuredTtl = Number(process.env.TURN_CREDENTIAL_TTL_SECONDS);
   const ttlSeconds = Number.isSafeInteger(configuredTtl) && configuredTtl >= 60 && configuredTtl <= 86400
@@ -28,7 +89,7 @@ const getIceServers = (userId) => {
   const username = `${Math.floor(Date.now() / 1000) + ttlSeconds}:${userId}`;
   const credential = createHmac("sha1", sharedSecret).update(username).digest("base64");
   iceServers.push({ urls, username, credential });
-  return iceServers;
+  return { iceServers, error: null };
 };
 
 const extractToken = (socket) => {
@@ -219,11 +280,13 @@ export const initSocket = (httpServer) => {
 
         const participants = getRoomParticipants(normalizedCode);
         const snapshot = getRoomSnapshot(roomDoc, { hostUser, guestUser });
+        const iceServerConfig = await getIceServers(userId);
         const payload = {
           roomCode: normalizedCode,
           room: snapshot,
           participants,
-          iceServers: getIceServers(userId),
+          iceServers: iceServerConfig.iceServers,
+          iceServerError: iceServerConfig.error,
         };
 
         socket.emit("room:joined", payload);

@@ -106,7 +106,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
           ))
           setVoiceError(hasTurn
             ? 'Voice connection failed. Check the TURN server address, credentials, and firewall.'
-            : 'Voice connection failed. No TURN relay is configured; add TURN_URLS and TURN_SHARED_SECRET to the backend.')
+            : 'Voice connection failed. Configure a TURN relay in the backend environment for restrictive networks.')
         } else if (connection.connectionState === 'disconnected') {
           setVoiceReady(false)
           setVoiceError('Voice connection interrupted. Reconnecting...')
@@ -338,11 +338,12 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
 
   const attachSocket = useCallback((socket) => {
     socketRef.current = socket
-    const onRoomJoined = ({ iceServers } = {}) => {
+    const onRoomJoined = ({ iceServers, iceServerError } = {}) => {
       iceServersRef.current = Array.isArray(iceServers) && iceServers.length
         ? iceServers
         : [{ urls: 'stun:stun.l.google.com:19302' }]
       iceServersReadyRef.current = true
+      setVoiceError(iceServerError || '')
       const pendingOffer = pendingOfferRef.current
       pendingOfferRef.current = null
       if (pendingOffer) void handleOffer(pendingOffer)
