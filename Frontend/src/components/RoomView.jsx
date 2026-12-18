@@ -10,6 +10,7 @@ import {
   playPlayer,
   seekPlayer,
 } from '../youtubePlayer'
+import useRoomVoice from '../hooks/useRoomVoice'
 import VideoTile from './VideoTile'
 
 export default function RoomView({ room, songs, user, session, onAddSong, onDeleteSong, onRoomPlaylist, onBack }) {
@@ -23,25 +24,14 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   const [status, setStatus] = useState('Connecting...')
   const [participants, setParticipants] = useState([])
   const [playbackOrder, setPlaybackOrder] = useState(room.room?.playbackOrder || 'queue')
-  const [activeTalker, setActiveTalker] = useState(null)
-  const [isTransmitting, setIsTransmitting] = useState(false)
-  const [voiceError, setVoiceError] = useState('')
   const [chatMessages, setChatMessages] = useState([])
   const [chatText, setChatText] = useState('')
 
   const socketRef = useRef(null)
   const playerFrame = useRef(null)
   const playerRef = useRef(null)
-  const peerConnectionRef = useRef(null)
-  const audioSenderRef = useRef(null)
-  const micStreamRef = useRef(null)
-  const remoteAudioRef = useRef(null)
-  const pendingIceRef = useRef([])
-  const offerMadeRef = useRef(false)
   const barrierVideoRef = useRef(null)
   const reportedReadyRef = useRef(false)
-  const pttRequestedRef = useRef(false)
-  const pttActiveRef = useRef(false)
   const elapsedRef = useRef(elapsed)
   const isPlayingRef = useRef(isPlaying)
   const currentIdRef = useRef(currentId)
@@ -56,6 +46,24 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   const hostId = toUserId(room.room?.host)
   const actualRole = toUserId(user?.id) === hostId ? 'host' : 'guest'
   const canPick = canPickTrack(mode, actualRole)
+  const {
+    activeTalker,
+    attachSocket: attachVoiceSocket,
+    enableVoicePlayback,
+    isTransmitting,
+    needsEnableVoice,
+    remoteAudioRef,
+    startPushToTalk,
+    stopPushToTalk,
+    voiceError,
+    voiceReady,
+    initiateConnection: initiateVoiceConnection,
+  } = useRoomVoice({
+    roomCode: room.code,
+    userId: toUserId(user?.id),
+    hostId,
+    isPlaying,
+  })
   const duration = durationInSeconds(currentSong?.duration)
   const progress = duration ? Math.min(100, (elapsed / duration) * 100) : ((elapsed % 120) / 120) * 100
   const shareUrl = room.shareUrl || ''
@@ -108,124 +116,6 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
     }
     if (extra.videoId) payload.videoId = extra.videoId
     socket.emit('music:next', payload)
-  }, [room.code])
-
-  const ensurePeerConnection = useCallback((createAudioTransceiver = false) => {
-    let connection = peerConnectionRef.current
-    if (!connection) {
-      if (typeof window.RTCPeerConnection !== 'function') {
-        throw new Error('This browser does not support WebRTC voice')
-      }
-
-      connection = new window.RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-      })
-      connection.onicecandidate = (event) => {
-        if (event.candidate) {
-          socketRef.current?.emit('webrtc:ice-candidate', {
-            roomCode: room.code,
-            candidate: event.candidate,
-          })
-        }
-      }
-      connection.ontrack = (event) => {
-        const audio = remoteAudioRef.current
-        if (!audio) return
-        audio.srcObject = event.streams[0] || new window.MediaStream([event.track])
-        audio.volume = isPlayingRef.current ? 0.6 : 1
-        audio.play().catch(() => {
-          setVoiceError('Tap Enable voice to hear the other listener.')
-        })
-      }
-      connection.onconnectionstatechange = () => {
-        if (connection.connectionState === 'failed') {
-          setVoiceError('Voice connection failed. This network may require TURN support.')
-        }
-      }
-      peerConnectionRef.current = connection
-    }
-
-    if (createAudioTransceiver && !audioSenderRef.current) {
-      const audioTransceiver = connection.getTransceivers()
-        .find((transceiver) => transceiver.receiver.track.kind === 'audio')
-        || connection.addTransceiver('audio', { direction: 'sendrecv' })
-      audioSenderRef.current = audioTransceiver.sender
-    }
-    return connection
-  }, [room.code])
-
-  const initiateVoiceConnection = useCallback(async () => {
-    try {
-      const socket = socketRef.current
-      const connection = ensurePeerConnection(true)
-      if (!socket?.connected || connection.signalingState !== 'stable' || offerMadeRef.current) return
-      const offer = await connection.createOffer()
-      await connection.setLocalDescription(offer)
-      offerMadeRef.current = true
-      socket.emit('webrtc:offer', { roomCode: room.code, offer: connection.localDescription })
-    } catch (error) {
-      offerMadeRef.current = false
-      setVoiceError(error.message || 'Could not connect voice')
-    }
-  }, [ensurePeerConnection, room.code])
-
-  const startPushToTalk = useCallback(async () => {
-    if (pttRequestedRef.current || activeTalker && activeTalker !== user?.id) return
-    pttRequestedRef.current = true
-    setVoiceError('')
-
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Microphone access is not available in this browser')
-      }
-      if (!micStreamRef.current) {
-        micStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true })
-        micStreamRef.current.getAudioTracks().forEach((track) => {
-          track.enabled = false
-        })
-      }
-      ensurePeerConnection(actualRole === 'host')
-      const audioTrack = micStreamRef.current.getAudioTracks()[0]
-      if (!audioSenderRef.current || !audioTrack) {
-        throw new Error('Could not initialize the microphone')
-      }
-      await audioSenderRef.current.replaceTrack(audioTrack)
-
-      const socket = socketRef.current
-      if (!socket?.connected) throw new Error('Room connection is not ready')
-      socket.emit('room:ptt-start', { roomCode: room.code }, ({ granted, reason } = {}) => {
-        if (!granted) {
-          pttRequestedRef.current = false
-          setVoiceError(reason || 'Push-to-talk is unavailable')
-          return
-        }
-        if (!pttRequestedRef.current) {
-          socket.emit('room:ptt-end', { roomCode: room.code })
-          return
-        }
-        audioTrack.enabled = true
-        pttActiveRef.current = true
-        setIsTransmitting(true)
-      })
-    } catch (error) {
-      pttRequestedRef.current = false
-      setVoiceError(error.message || 'Could not access the microphone')
-      micStreamRef.current?.getAudioTracks().forEach((track) => {
-        track.enabled = false
-      })
-    }
-  }, [activeTalker, actualRole, ensurePeerConnection, room.code, user?.id])
-
-  const stopPushToTalk = useCallback(() => {
-    pttRequestedRef.current = false
-    micStreamRef.current?.getAudioTracks().forEach((track) => {
-      track.enabled = false
-    })
-    if (pttActiveRef.current) {
-      socketRef.current?.emit('room:ptt-end', { roomCode: room.code })
-    }
-    pttActiveRef.current = false
-    setIsTransmitting(false)
   }, [room.code])
 
   const applyRemoteCommand = useCallback((data, command) => {
@@ -329,7 +219,6 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   }, [broadcastState, emitNext, room.code])
 
   useEffect(() => {
-    const remoteAudioElement = remoteAudioRef.current
     if (!session?.refreshToken) {
       setStatus('Not connected - missing session')
       return undefined
@@ -340,6 +229,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
       reconnection: true,
     })
     socketRef.current = socket
+    const detachVoiceSocket = attachVoiceSocket(socket)
 
     socket.on('connect', () => {
       setStatus('Connected')
@@ -389,63 +279,8 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
         setPlaybackOrder(data.playbackOrder)
       }
     })
-    socket.on('room:ptt-state', (data) => {
-      setActiveTalker((current) => data.active
-        ? data.userId
-        : current === data.userId ? null : current)
-      if (data.userId === user?.id && !data.active) {
-        pttActiveRef.current = false
-        pttRequestedRef.current = false
-        micStreamRef.current?.getAudioTracks().forEach((track) => {
-          track.enabled = false
-        })
-        setIsTransmitting(false)
-      }
-    })
     socket.on('chat:message', (message) => {
       setChatMessages((current) => [...current, message].slice(-100))
-    })
-
-    socket.on('webrtc:offer', async ({ offer }) => {
-      try {
-        const connection = ensurePeerConnection()
-        await connection.setRemoteDescription(offer)
-        const audioTransceiver = connection.getTransceivers()
-          .find((transceiver) => transceiver.mid !== null && transceiver.receiver.track.kind === 'audio')
-        if (!audioTransceiver) throw new Error('The peer offer did not include an audio track')
-        audioTransceiver.direction = 'sendrecv'
-        audioSenderRef.current = audioTransceiver.sender
-        const pendingCandidates = pendingIceRef.current.splice(0)
-        await Promise.all(pendingCandidates.map((candidate) => connection.addIceCandidate(candidate)))
-        const answer = await connection.createAnswer()
-        await connection.setLocalDescription(answer)
-        socket.emit('webrtc:answer', { roomCode: room.code, answer: connection.localDescription })
-      } catch (error) {
-        setVoiceError(error.message || 'Could not establish voice connection')
-      }
-    })
-    socket.on('webrtc:answer', async ({ answer }) => {
-      try {
-        const connection = peerConnectionRef.current
-        if (!connection) return
-        await connection.setRemoteDescription(answer)
-        const pendingCandidates = pendingIceRef.current.splice(0)
-        await Promise.all(pendingCandidates.map((candidate) => connection.addIceCandidate(candidate)))
-      } catch (error) {
-        setVoiceError(error.message || 'Could not establish voice connection')
-      }
-    })
-    socket.on('webrtc:ice-candidate', async ({ candidate }) => {
-      try {
-        const connection = ensurePeerConnection()
-        if (connection.remoteDescription) {
-          await connection.addIceCandidate(candidate)
-        } else {
-          pendingIceRef.current.push(candidate)
-        }
-      } catch (error) {
-        setVoiceError(error.message || 'Could not connect voice')
-      }
     })
 
     socket.on('music:track-selected', (data) => {
@@ -492,29 +327,22 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
 
     return () => {
       stopPushToTalk()
+      detachVoiceSocket()
       socket.emit('room:leave', { roomCode: room.code })
       socket.disconnect()
       socketRef.current = null
-      peerConnectionRef.current?.close()
-      peerConnectionRef.current = null
-      audioSenderRef.current = null
-      micStreamRef.current?.getTracks().forEach((track) => track.stop())
-      micStreamRef.current = null
-      pendingIceRef.current = []
-      offerMadeRef.current = false
-      if (remoteAudioElement) remoteAudioElement.srcObject = null
     }
   }, [
     room.code,
     room.room?.host,
     session?.refreshToken,
     user?.id,
+    attachVoiceSocket,
     applyRemoteCommand,
     applyRemoteSeek,
     applySyncState,
     broadcastState,
     onRoomPlaylist,
-    ensurePeerConnection,
     initiateVoiceConnection,
     stopPushToTalk,
   ])
@@ -526,12 +354,6 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
       // The player can be between tracks while the PTT state changes.
     }
   }, [activeTalker, currentId, playerReady])
-
-  useEffect(() => {
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.volume = isPlaying ? 0.6 : 1
-    }
-  }, [isPlaying])
 
   useEffect(() => {
     if (!currentId || !playerFrame.current) return undefined
@@ -627,12 +449,6 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
     if (!text || !socketRef.current?.connected) return
     socketRef.current.emit('chat:send', { roomCode: room.code, text })
     setChatText('')
-  }
-
-  function enableVoicePlayback() {
-    remoteAudioRef.current?.play()
-      .then(() => setVoiceError(''))
-      .catch(() => setVoiceError('Voice audio could not start. Check your browser audio settings.'))
   }
 
   function handleMicKeyDown(event) {
@@ -779,7 +595,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   type="button"
                   aria-label={isTransmitting ? 'Speaking. Release to stop.' : 'Hold to talk'}
                   aria-pressed={isTransmitting}
-                  disabled={Boolean(activeTalker && activeTalker !== user?.id)}
+                  disabled={!voiceReady || Boolean(activeTalker && activeTalker !== user?.id)}
                   onPointerDown={(event) => {
                     event.preventDefault()
                     event.currentTarget.setPointerCapture(event.pointerId)
@@ -791,7 +607,11 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   onKeyDown={handleMicKeyDown}
                   onKeyUp={handleMicKeyUp}
                   onBlur={stopPushToTalk}
-                  title={activeTalker && activeTalker !== user?.id ? 'Someone else is speaking' : 'Hold to talk'}
+                  title={
+                    activeTalker && activeTalker !== user?.id
+                      ? 'Someone else is speaking'
+                      : voiceReady ? 'Hold to talk' : 'Connecting voice...'
+                  }
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <rect x="9" y="2" width="6" height="13" rx="3" />
@@ -801,6 +621,11 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                 </button>
               </div>
             </div>
+            <p className="permission-note" role="status">
+              {voiceReady
+                ? 'Voice connected. Hold the mic button to talk.'
+                : participantCount < 2 ? 'Voice connects when both listeners join.' : 'Connecting to the other listener...'}
+            </p>
 
             <div className="mode-bar playback-order-bar">
               <span className="mode-bar-label">Playback order</span>
@@ -851,7 +676,9 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
             {voiceError && (
               <div className="voice-notice" role="status">
                 <span>{voiceError}</span>
-                <button className="queue-action" type="button" onClick={enableVoicePlayback}>Enable voice</button>
+                {needsEnableVoice && (
+                  <button className="queue-action" type="button" onClick={enableVoicePlayback}>Enable voice</button>
+                )}
               </div>
             )}
           </section>

@@ -68,11 +68,9 @@ socket.on('START_TOGETHER', () => {
 ---
 
 ## 5. Push-to-Talk (PTT) Walkie-Talkie & Audio Ducking
-1. **Mic Initialization:** Capture microphone via `navigator.mediaDevices.getUserMedia({ audio: true })` on the first press and keep the track muted by default (`audioTrack.enabled = false`).
-2. **Press & Hold (`mousedown` / `touchstart` / `Spacebar`):**
-   * Request the room's single-speaker lock, then set `audioTrack.enabled = true` to transmit voice over WebRTC.
-   * Emit the PTT state over Socket.io so each client **ducks** YouTube to `40%` and plays received voice at `60%`; when music is paused, received voice is played at `100%`.
-3. **Release (`mouseup` / `touchend`):**
-   * Set `audioTrack.enabled = false`, emit the PTT end event, and restore YouTube volume to `100%`.
+1. **Peer setup:** The host creates the WebRTC offer after the second listener joins. The guest answers using the offer's audio transceiver, so both clients send through the same negotiated channel. ICE candidates received before the remote description are buffered.
+2. **Mic initialization:** On the first press, capture the microphone with echo cancellation, noise suppression, and automatic gain control. Keep its track disabled until speaking; enable the button only after the peer connection is ready.
+3. **Press and hold:** Request the room's single-speaker lock with a unique press ID. Enable the microphone track only after the server grants the lock. The ID prevents a delayed release from ending a newer press.
+4. **Release:** Disable the microphone track and end that specific lock. While a listener is speaking, duck YouTube to `40%` and play received voice at `60%`; when music is paused, received voice is played at `100%`.
 
 The room also supports live, non-persisted chat and synchronized `Queue`, `Shuffle`, and `Repeat` playback orders. WebRTC uses a public STUN server; networks that require TURN relaying may need deployment-specific TURN configuration.

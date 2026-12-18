@@ -517,26 +517,48 @@ export const initSocket = (httpServer) => {
         acknowledge({ granted: false, reason: "Join the room first" });
         return;
       }
+      const requestId = typeof payload.requestId === "string" && payload.requestId.length <= 128
+        ? payload.requestId
+        : socket.id;
       const currentTalker = activeTalkers.get(code);
       if (currentTalker && currentTalker.socketId !== socket.id) {
         acknowledge({ granted: false, reason: "Someone else is speaking" });
         return;
       }
-      activeTalkers.set(code, { userId: socket.data.user.id, socketId: socket.id });
+      if (currentTalker && currentTalker.requestId !== requestId) {
+        io.to(code).emit("room:ptt-state", {
+          roomCode: code,
+          userId: currentTalker.userId,
+          requestId: currentTalker.requestId,
+          active: false,
+        });
+      }
+      activeTalkers.set(code, { userId: socket.data.user.id, socketId: socket.id, requestId });
       acknowledge({ granted: true });
-      io.to(code).emit("room:ptt-state", { roomCode: code, userId: socket.data.user.id, active: true });
+      io.to(code).emit("room:ptt-state", {
+        roomCode: code,
+        userId: socket.data.user.id,
+        requestId,
+        active: true,
+      });
     });
 
-    const stopTalking = (code) => {
+    const stopTalking = (code, requestId = null) => {
       const currentTalker = activeTalkers.get(code);
       if (!currentTalker || currentTalker.socketId !== socket.id) return;
+      if (requestId && currentTalker.requestId !== requestId) return;
       activeTalkers.delete(code);
-      io.to(code).emit("room:ptt-state", { roomCode: code, userId: currentTalker.userId, active: false });
+      io.to(code).emit("room:ptt-state", {
+        roomCode: code,
+        userId: currentTalker.userId,
+        requestId: currentTalker.requestId,
+        active: false,
+      });
     };
 
-    socket.on("room:ptt-end", ({ roomCode } = {}) => {
+    socket.on("room:ptt-end", ({ roomCode, requestId } = {}) => {
       const code = roomCode || socket.data.roomCode;
-      if (code) stopTalking(code);
+      if (code) stopTalking(code, requestId);
     });
 
     // WebRTC signaling for P2P (voice/media). Server only relays.
