@@ -10,11 +10,14 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
   const [needsEnableVoice, setNeedsEnableVoice] = useState(false)
 
   const socketRef = useRef(null)
+  const iceServersRef = useRef([{ urls: 'stun:stun.l.google.com:19302' }])
+  const iceServersReadyRef = useRef(false)
   const connectionRef = useRef(null)
   const senderRef = useRef(null)
   const microphoneRef = useRef(null)
   const remoteAudioRef = useRef(null)
   const pendingCandidatesRef = useRef([])
+  const pendingOfferRef = useRef(null)
   const offerMadeRef = useRef(false)
   const offerInProgressRef = useRef(false)
   const pressedRef = useRef(false)
@@ -50,6 +53,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
     connectionRef.current = null
     senderRef.current = null
     pendingCandidatesRef.current = []
+    pendingOfferRef.current = null
     offerMadeRef.current = false
     offerInProgressRef.current = false
     setVoiceReady(false)
@@ -67,7 +71,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
       }
 
       connection = new window.RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        iceServers: iceServersRef.current,
       })
       connection.onicecandidate = (event) => {
         if (event.candidate) {
@@ -97,7 +101,12 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
           setVoiceError('')
         } else if (connection.connectionState === 'failed') {
           setVoiceReady(false)
-          setVoiceError('Voice connection failed. This network may require TURN support.')
+          const hasTurn = iceServersRef.current.some(({ urls }) => (
+            (Array.isArray(urls) ? urls : [urls]).some((url) => /^turns?:/i.test(url))
+          ))
+          setVoiceError(hasTurn
+            ? 'Voice connection failed. Check the TURN server address, credentials, and firewall.'
+            : 'Voice connection failed. No TURN relay is configured; add TURN_URLS and TURN_SHARED_SECRET to the backend.')
         } else if (connection.connectionState === 'disconnected') {
           setVoiceReady(false)
           setVoiceError('Voice connection interrupted. Reconnecting...')
@@ -123,6 +132,10 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
 
   const handleOffer = useCallback(async ({ offer, from } = {}) => {
     if (!offer || from === userIdRef.current) return
+    if (!iceServersReadyRef.current) {
+      pendingOfferRef.current = { offer, from }
+      return
+    }
     try {
       const connection = ensureConnection()
       await connection.setRemoteDescription(offer)
@@ -157,6 +170,10 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
 
   const handleCandidate = useCallback(async ({ candidate, from } = {}) => {
     if (!candidate || from === userIdRef.current) return
+    if (!iceServersReadyRef.current) {
+      pendingCandidatesRef.current.push(candidate)
+      return
+    }
     try {
       const connection = ensureConnection()
       if (connection.remoteDescription) {
@@ -321,6 +338,15 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
 
   const attachSocket = useCallback((socket) => {
     socketRef.current = socket
+    const onRoomJoined = ({ iceServers } = {}) => {
+      iceServersRef.current = Array.isArray(iceServers) && iceServers.length
+        ? iceServers
+        : [{ urls: 'stun:stun.l.google.com:19302' }]
+      iceServersReadyRef.current = true
+      const pendingOffer = pendingOfferRef.current
+      pendingOfferRef.current = null
+      if (pendingOffer) void handleOffer(pendingOffer)
+    }
     const onTalkerState = (payload) => handleTalkerState(payload)
     const onOffer = (payload) => { void handleOffer(payload) }
     const onAnswer = (payload) => { void handleAnswer(payload) }
@@ -330,6 +356,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
       pendingStartRef.current = false
       currentRequestRef.current = null
       activeRequestRef.current = null
+      iceServersReadyRef.current = false
       setTalker(null)
       closeConnection()
     }
@@ -344,6 +371,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
       }
     }
 
+    socket.on('room:joined', onRoomJoined)
     socket.on('room:ptt-state', onTalkerState)
     socket.on('webrtc:offer', onOffer)
     socket.on('webrtc:answer', onAnswer)
@@ -353,6 +381,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
 
     return () => {
       stopPushToTalk()
+      socket.off('room:joined', onRoomJoined)
       socket.off('room:ptt-state', onTalkerState)
       socket.off('webrtc:offer', onOffer)
       socket.off('webrtc:answer', onAnswer)

@@ -1,5 +1,6 @@
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
+import { createHmac } from "node:crypto";
 import User from "../models/User.js";
 import Room from "../models/Room.js";
 import {
@@ -12,6 +13,22 @@ import {
 
 const getRefreshTokenSecret = () => {
   return process.env.JWT_REFRESH_SECRET || "dev-refresh-secret-change-me";
+};
+
+const getIceServers = (userId) => {
+  const iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+  const urls = (process.env.TURN_URLS || "").split(",").map((url) => url.trim()).filter(Boolean);
+  const sharedSecret = process.env.TURN_SHARED_SECRET;
+  if (!urls.length || !sharedSecret) return iceServers;
+
+  const configuredTtl = Number(process.env.TURN_CREDENTIAL_TTL_SECONDS);
+  const ttlSeconds = Number.isSafeInteger(configuredTtl) && configuredTtl >= 60 && configuredTtl <= 86400
+    ? configuredTtl
+    : 3600;
+  const username = `${Math.floor(Date.now() / 1000) + ttlSeconds}:${userId}`;
+  const credential = createHmac("sha1", sharedSecret).update(username).digest("base64");
+  iceServers.push({ urls, username, credential });
+  return iceServers;
 };
 
 const extractToken = (socket) => {
@@ -206,6 +223,7 @@ export const initSocket = (httpServer) => {
           roomCode: normalizedCode,
           room: snapshot,
           participants,
+          iceServers: getIceServers(userId),
         };
 
         socket.emit("room:joined", payload);

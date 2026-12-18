@@ -74,3 +74,5 @@ socket.on('START_TOGETHER', () => {
 4. **Release:** Disable the microphone track and end that specific lock. While a listener is speaking, duck YouTube to `40%` and play received voice at `60%`; when music is paused, received voice is played at `100%`.
 
 The room also supports live, non-persisted chat and synchronized `Queue`, `Shuffle`, and `Repeat` playback orders. WebRTC uses a public STUN server; networks that require TURN relaying may need deployment-specific TURN configuration.
+
+For networks that block direct peer connections, configure a publicly reachable coturn-compatible relay on the backend using `TURN_URLS` (comma-separated `turn:`/`turns:` URLs) and `TURN_SHARED_SECRET`. The backend signs short-lived per-user credentials and sends them only to authenticated room members; `TURN_CREDENTIAL_TTL_SECONDS` defaults to 3600. The TURN service must use the same shared secret and have its listening and relay ports reachable from clients. Do not put the shared secret in frontend environment variables.
