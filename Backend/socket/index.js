@@ -565,16 +565,24 @@ export const initSocket = (httpServer) => {
     });
 
     // WebRTC signaling for P2P (voice/media). Server only relays.
-    socket.on("webrtc:offer", ({ roomCode, offer } = {}) => {
+    socket.on("webrtc:offer", ({ roomCode, offer } = {}, acknowledge = () => {}) => {
       const code = roomCode || socket.data.roomCode;
-      if (!code || code !== socket.data.roomCode || !socket.rooms.has(code) || !offer) return;
+      if (!code || code !== socket.data.roomCode || !socket.rooms.has(code) || !offer) {
+        acknowledge({ accepted: false, reason: "Offer rejected: socket is not in this room" });
+        return;
+      }
       socket.to(code).emit("webrtc:offer", { roomCode: code, offer, from: socket.data.user.id });
+      acknowledge({ accepted: true });
     });
 
-    socket.on("webrtc:answer", ({ roomCode, answer } = {}) => {
+    socket.on("webrtc:answer", ({ roomCode, answer } = {}, acknowledge = () => {}) => {
       const code = roomCode || socket.data.roomCode;
-      if (!code || code !== socket.data.roomCode || !socket.rooms.has(code) || !answer) return;
+      if (!code || code !== socket.data.roomCode || !socket.rooms.has(code) || !answer) {
+        acknowledge({ accepted: false, reason: "Answer rejected: socket is not in this room" });
+        return;
+      }
       socket.to(code).emit("webrtc:answer", { roomCode: code, answer, from: socket.data.user.id });
+      acknowledge({ accepted: true });
     });
 
     socket.on("webrtc:ice-candidate", ({ roomCode, candidate } = {}) => {

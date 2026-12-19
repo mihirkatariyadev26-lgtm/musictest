@@ -56,6 +56,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
     startPushToTalk,
     stopPushToTalk,
     voiceError,
+    voiceConnectionStatus,
     voiceReady,
     initiateConnection: initiateVoiceConnection,
   } = useRoomVoice({
@@ -617,13 +618,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
               </div>
             </div>
             <p className="permission-note" role="status">
-              {voiceReady
-                ? 'Voice connected. Hold the mic button to talk.'
-                : voiceError
-                  ? 'Voice connection needs attention; see the message below.'
-                  : participantCount < 2
-                    ? 'Voice connects when both listeners join.'
-                    : 'Connecting to the other listener...'}
+              {voiceConnectionStatus}
             </p>
 
             <div className="mode-bar playback-order-bar">

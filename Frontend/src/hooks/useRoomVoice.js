@@ -7,6 +7,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   const [isTransmitting, setIsTransmitting] = useState(false)
   const [voiceReady, setVoiceReady] = useState(false)
   const [voiceError, setVoiceError] = useState('')
+  const [voiceConnectionStatus, setVoiceConnectionStatus] = useState('Waiting for the second listener...')
   const [needsEnableVoice, setNeedsEnableVoice] = useState(false)
 
   const socketRef = useRef(null)
@@ -97,17 +98,31 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         if (connection.connectionState === 'connected') {
           setVoiceReady(true)
           setVoiceError('')
+          setVoiceConnectionStatus('Voice connected. Hold the mic button to talk.')
         } else if (connection.connectionState === 'failed') {
           setVoiceReady(false)
           const hasTurn = iceServersRef.current.some(({ urls }) => (
             (Array.isArray(urls) ? urls : [urls]).some((url) => /^turns?:/i.test(url))
           ))
-          setVoiceError(hasTurn
+          const error = hasTurn
             ? 'Voice connection failed. Check the TURN server address, credentials, and firewall.'
-            : 'Voice connection failed. Check that both listeners can connect directly; restrictive networks may need a relay.')
+            : 'Voice connection failed. Check that both listeners can connect directly; restrictive networks may need a relay.'
+          setVoiceError(error)
+          setVoiceConnectionStatus('The peer connection failed.')
         } else if (connection.connectionState === 'disconnected') {
           setVoiceReady(false)
           setVoiceError('Voice connection interrupted. Reconnecting...')
+          setVoiceConnectionStatus('Voice connection interrupted; checking the network path...')
+        } else if (connection.connectionState === 'connecting') {
+          setVoiceConnectionStatus('Negotiated signaling; checking the network path...')
+        }
+      }
+      connection.oniceconnectionstatechange = () => {
+        if (connectionRef.current !== connection || voiceReadyRef.current) return
+        if (connection.iceConnectionState === 'checking') {
+          setVoiceConnectionStatus('Checking the direct network connection...')
+        } else if (connection.iceConnectionState === 'failed') {
+          setVoiceConnectionStatus('Network checks failed before voice could connect.')
         }
       }
       connectionRef.current = connection
@@ -132,9 +147,11 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     if (!offer || from === userIdRef.current) return
     if (!iceServersReadyRef.current) {
       pendingOfferRef.current = { offer, from }
+      setVoiceConnectionStatus('Waiting for room voice settings before answering...')
       return
     }
     try {
+      setVoiceConnectionStatus('Offer received; preparing an answer...')
       const connection = ensureConnection()
       await connection.setRemoteDescription(offer)
       const transceiver = connection.getTransceivers()
@@ -145,9 +162,19 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       await addPendingCandidates(connection)
       const answer = await connection.createAnswer()
       await connection.setLocalDescription(answer)
-      socketRef.current?.emit('webrtc:answer', {
+      setVoiceConnectionStatus('Answer sent; checking the network path...')
+      const socket = socketRef.current
+      socket?.timeout(5000).emit('webrtc:answer', {
         roomCode,
         answer: connection.localDescription,
+      }, (error, response = {}) => {
+        if (error || !response.accepted) {
+          const message = error
+            ? 'The room server did not confirm that it relayed the voice answer.'
+            : response.reason || 'The room server rejected the voice answer.'
+          setVoiceError(message)
+          setVoiceConnectionStatus('Could not relay the voice answer.')
+        }
       })
     } catch (error) {
       setVoiceError(error.message || 'Could not establish voice connection')
@@ -159,6 +186,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     try {
       const connection = connectionRef.current
       if (!connection) throw new Error('Voice connection is not initialized')
+      setVoiceConnectionStatus('Answer received; checking the network path...')
       await connection.setRemoteDescription(answer)
       await addPendingCandidates(connection)
     } catch (error) {
@@ -224,10 +252,23 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       connection = ensureConnection(true)
       if (connection.signalingState !== 'stable') return
       offerInProgressRef.current = true
+      setVoiceConnectionStatus('Creating a voice offer...')
       const offer = await connection.createOffer()
       await connection.setLocalDescription(offer)
       offerMadeRef.current = true
-      socket.emit('webrtc:offer', { roomCode, offer: connection.localDescription })
+      setVoiceConnectionStatus('Offer sent; waiting for the other listener to answer...')
+      socket.timeout(5000).emit('webrtc:offer', {
+        roomCode,
+        offer: connection.localDescription,
+      }, (error, response = {}) => {
+        if (error || !response.accepted) {
+          const message = error
+            ? 'The room server did not confirm that it relayed the voice offer.'
+            : response.reason || 'The room server rejected the voice offer.'
+          setVoiceError(message)
+          setVoiceConnectionStatus('Could not relay the voice offer.')
+        }
+      })
     } catch (error) {
       offerMadeRef.current = false
       setVoiceError(error.message || 'Could not start voice connection')
@@ -335,14 +376,24 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
 
   const attachSocket = useCallback((socket) => {
     socketRef.current = socket
-    const onRoomJoined = ({ iceServers } = {}) => {
+    const onRoomJoined = ({ iceServers, participants } = {}) => {
       iceServersRef.current = Array.isArray(iceServers) && iceServers.length
         ? iceServers
         : [{ urls: 'stun:stun.l.google.com:19302' }]
       iceServersReadyRef.current = true
+      setVoiceConnectionStatus(
+        Array.isArray(participants) && participants.length > 1
+          ? 'Preparing the voice connection...'
+          : 'Waiting for the second listener...',
+      )
       const pendingOffer = pendingOfferRef.current
       pendingOfferRef.current = null
       if (pendingOffer) void handleOffer(pendingOffer)
+    }
+    const onUserJoined = ({ participants } = {}) => {
+      if (Array.isArray(participants) && participants.length > 1) {
+        setVoiceConnectionStatus('Waiting for the joining listener to start voice...')
+      }
     }
     const onTalkerState = (payload) => handleTalkerState(payload)
     const onOffer = (payload) => { void handleOffer(payload) }
@@ -356,6 +407,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       iceServersReadyRef.current = false
       setTalker(null)
       closeConnection()
+      setVoiceConnectionStatus('Room connection lost.')
     }
     const onUserLeft = ({ participants } = {}) => {
       if (Array.isArray(participants) && participants.length < 2) {
@@ -365,10 +417,12 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         activeRequestRef.current = null
         setTalker(null)
         closeConnection()
+        setVoiceConnectionStatus('Waiting for the second listener...')
       }
     }
 
     socket.on('room:joined', onRoomJoined)
+    socket.on('room:user-joined', onUserJoined)
     socket.on('room:ptt-state', onTalkerState)
     socket.on('webrtc:offer', onOffer)
     socket.on('webrtc:answer', onAnswer)
@@ -379,6 +433,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     return () => {
       stopPushToTalk()
       socket.off('room:joined', onRoomJoined)
+      socket.off('room:user-joined', onUserJoined)
       socket.off('room:ptt-state', onTalkerState)
       socket.off('webrtc:offer', onOffer)
       socket.off('webrtc:answer', onAnswer)
@@ -431,6 +486,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     startPushToTalk,
     stopPushToTalk,
     voiceError,
+    voiceConnectionStatus,
     voiceReady,
     initiateConnection,
   }
