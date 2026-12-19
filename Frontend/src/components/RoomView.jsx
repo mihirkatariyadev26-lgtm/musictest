@@ -61,7 +61,6 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   } = useRoomVoice({
     roomCode: room.code,
     userId: toUserId(user?.id),
-    hostId,
     isPlaying,
   })
   const duration = durationInSeconds(currentSong?.duration)
@@ -253,17 +252,13 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
       }
       // Ask whoever is already in the room for the current playback position.
       socket.emit('music:sync-request', { roomCode: room.code })
-      const isHost = toUserId(data.room?.host) === toUserId(user?.id)
-      if (isHost && (data.participants || []).length > 1) initiateVoiceConnection()
+      if ((data.participants || []).length > 1) initiateVoiceConnection()
     })
     socket.on('room:user-joined', (data) => {
       setParticipants(data.participants || [])
       const roomPlaylist = data.room?.roomPlaylist || data.room?.mixPlaylist || []
       if (roomPlaylist.length) onRoomPlaylist?.(roomPlaylist)
       if (leaderRef.current) broadcastState({ force: true })
-      if (toUserId(room.room?.host) === toUserId(user?.id) && (data.participants || []).length > 1) {
-        initiateVoiceConnection()
-      }
     })
     socket.on('room:user-left', (data) => setParticipants(data.participants || []))
     socket.on('room:playlist', (data) => {

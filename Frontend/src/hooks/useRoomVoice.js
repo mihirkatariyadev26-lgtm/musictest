@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const AUTOPLAY_ERROR = 'Tap Enable voice to hear the other listener.'
 
-export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
+export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   const [activeTalker, setActiveTalker] = useState(null)
   const [isTransmitting, setIsTransmitting] = useState(false)
   const [voiceReady, setVoiceReady] = useState(false)
@@ -12,7 +12,6 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
   const socketRef = useRef(null)
   const iceServersRef = useRef([{ urls: 'stun:stun.l.google.com:19302' }])
   const iceServersReadyRef = useRef(false)
-  const iceServerErrorRef = useRef('')
   const connectionRef = useRef(null)
   const senderRef = useRef(null)
   const microphoneRef = useRef(null)
@@ -30,12 +29,10 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
   const pressSequenceRef = useRef(0)
   const isPlayingRef = useRef(isPlaying)
   const userIdRef = useRef(userId)
-  const hostIdRef = useRef(hostId)
   const voiceReadyRef = useRef(voiceReady)
 
   isPlayingRef.current = isPlaying
   userIdRef.current = userId
-  hostIdRef.current = hostId
   voiceReadyRef.current = voiceReady
 
   const setTalker = useCallback((talker) => {
@@ -99,23 +96,18 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
         if (connectionRef.current !== connection) return
         if (connection.connectionState === 'connected') {
           setVoiceReady(true)
-          iceServerErrorRef.current = ''
           setVoiceError('')
         } else if (connection.connectionState === 'failed') {
           setVoiceReady(false)
-          if (iceServerErrorRef.current) {
-            setVoiceError(iceServerErrorRef.current)
-            return
-          }
           const hasTurn = iceServersRef.current.some(({ urls }) => (
             (Array.isArray(urls) ? urls : [urls]).some((url) => /^turns?:/i.test(url))
           ))
           setVoiceError(hasTurn
             ? 'Voice connection failed. Check the TURN server address, credentials, and firewall.'
-            : 'Voice connection failed. Configure a TURN relay in the backend environment for restrictive networks.')
+            : 'Voice connection failed. Check that both listeners can connect directly; restrictive networks may need a relay.')
         } else if (connection.connectionState === 'disconnected') {
           setVoiceReady(false)
-          setVoiceError(iceServerErrorRef.current || 'Voice connection interrupted. Reconnecting...')
+          setVoiceError('Voice connection interrupted. Reconnecting...')
         }
       }
       connectionRef.current = connection
@@ -224,7 +216,6 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
   }, [setTalker])
 
   const initiateConnection = useCallback(async () => {
-    if (userIdRef.current !== hostIdRef.current) return
     const socket = socketRef.current
     if (!socket?.connected || offerMadeRef.current || offerInProgressRef.current) return
 
@@ -295,7 +286,7 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
         return
       }
 
-      const connection = ensureConnection(userIdRef.current === hostIdRef.current)
+      const       connection = ensureConnection()
       const audioTrack = microphoneRef.current.getAudioTracks()[0]
       if (!senderRef.current || !audioTrack || connection.connectionState !== 'connected') {
         throw new Error('Voice is still connecting. Try holding the mic again in a moment.')
@@ -344,13 +335,11 @@ export default function useRoomVoice({ roomCode, userId, hostId, isPlaying }) {
 
   const attachSocket = useCallback((socket) => {
     socketRef.current = socket
-    const onRoomJoined = ({ iceServers, iceServerError } = {}) => {
+    const onRoomJoined = ({ iceServers } = {}) => {
       iceServersRef.current = Array.isArray(iceServers) && iceServers.length
         ? iceServers
         : [{ urls: 'stun:stun.l.google.com:19302' }]
       iceServersReadyRef.current = true
-      iceServerErrorRef.current = iceServerError || ''
-      setVoiceError(iceServerError || '')
       const pendingOffer = pendingOfferRef.current
       pendingOfferRef.current = null
       if (pendingOffer) void handleOffer(pendingOffer)
