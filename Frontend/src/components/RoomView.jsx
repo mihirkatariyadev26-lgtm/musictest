@@ -47,7 +47,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   const actualRole = toUserId(user?.id) === hostId ? 'host' : 'guest'
   const canPick = canPickTrack(mode, actualRole)
   const {
-    activeTalker,
+    activeTalkers,
     attachSocket: attachVoiceSocket,
     enableVoicePlayback,
     isTransmitting,
@@ -345,11 +345,11 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
 
   useEffect(() => {
     try {
-      playerRef.current?.setVolume(activeTalker ? 40 : 100)
+      playerRef.current?.setVolume(activeTalkers.length > 0 ? 40 : 100)
     } catch {
       // The player can be between tracks while the PTT state changes.
     }
-  }, [activeTalker, currentId, playerReady])
+  }, [activeTalkers, currentId, playerReady])
 
   useEffect(() => {
     if (!currentId || !playerFrame.current) return undefined
@@ -591,7 +591,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   type="button"
                   aria-label={isTransmitting ? 'Speaking. Release to stop.' : 'Hold to talk'}
                   aria-pressed={isTransmitting}
-                  disabled={!voiceReady || Boolean(activeTalker && activeTalker !== user?.id)}
+                  disabled={!voiceReady}
                   onPointerDown={(event) => {
                     event.preventDefault()
                     event.currentTarget.setPointerCapture(event.pointerId)
@@ -603,11 +603,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   onKeyDown={handleMicKeyDown}
                   onKeyUp={handleMicKeyUp}
                   onBlur={stopPushToTalk}
-                  title={
-                    activeTalker && activeTalker !== user?.id
-                      ? 'Someone else is speaking'
-                      : voiceReady ? 'Hold to talk' : 'Connecting voice...'
-                  }
+                  title={voiceReady ? 'Hold to talk' : 'Connecting voice...'}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <rect x="9" y="2" width="6" height="13" rx="3" />
@@ -640,9 +636,11 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   </button>
                 ))}
               </div>
-              {activeTalker && (
+              {activeTalkers.length > 0 && (
                 <span className="permission-note">
-                  {activeTalker === user?.id ? 'You are live' : 'Live voice'}
+                  {activeTalkers.length > 1
+                    ? 'Multiple listeners are live'
+                    : activeTalkers[0].userId === user?.id ? 'You are live' : 'Live voice'}
                   {isPlaying ? '; music 40%, voice 60%.' : '; voice 100% while music is paused.'}
                 </span>
               )}

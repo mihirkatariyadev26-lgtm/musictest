@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const AUTOPLAY_ERROR = 'Tap Enable voice to hear the other listener.'
 
 export default function useRoomVoice({ roomCode, userId, isPlaying }) {
-  const [activeTalker, setActiveTalker] = useState(null)
+  const [activeTalkers, setActiveTalkers] = useState([])
   const [isTransmitting, setIsTransmitting] = useState(false)
   const [voiceReady, setVoiceReady] = useState(false)
   const [voiceError, setVoiceError] = useState('')
@@ -24,8 +24,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   const pressedRef = useRef(false)
   const pendingStartRef = useRef(false)
   const transmittingRef = useRef(false)
-  const activeTalkerRef = useRef(null)
-  const activeRequestRef = useRef(null)
+  const activeTalkersRef = useRef(new Map())
   const currentRequestRef = useRef(null)
   const pressSequenceRef = useRef(0)
   const isPlayingRef = useRef(isPlaying)
@@ -36,9 +35,9 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   userIdRef.current = userId
   voiceReadyRef.current = voiceReady
 
-  const setTalker = useCallback((talker) => {
-    activeTalkerRef.current = talker
-    setActiveTalker(talker)
+  const clearTalkers = useCallback(() => {
+    activeTalkersRef.current.clear()
+    setActiveTalkers([])
   }, [])
 
   const closeConnection = useCallback(() => {
@@ -214,21 +213,21 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
 
   const handleTalkerState = useCallback(({ userId: talkerId, active, requestId } = {}) => {
     if (!talkerId) return
+    const talkerKey = requestId || talkerId
     if (active) {
-      activeRequestRef.current = requestId || null
-      setTalker(talkerId)
-      return
+      activeTalkersRef.current.set(talkerKey, { userId: talkerId, requestId })
+    } else if (requestId) {
+      activeTalkersRef.current.delete(talkerKey)
+    } else {
+      for (const [key, talker] of activeTalkersRef.current) {
+        if (talker.userId === talkerId) activeTalkersRef.current.delete(key)
+      }
     }
+    setActiveTalkers(Array.from(activeTalkersRef.current.values()))
 
     if (
-      activeTalkerRef.current === talkerId
-      && (!requestId || !activeRequestRef.current || activeRequestRef.current === requestId)
-    ) {
-      activeRequestRef.current = null
-      setTalker(null)
-    }
-    if (
-      talkerId === userIdRef.current
+      !active
+      && talkerId === userIdRef.current
       && (!requestId || !currentRequestRef.current || currentRequestRef.current === requestId)
     ) {
       pressedRef.current = false
@@ -241,7 +240,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       })
       setIsTransmitting(false)
     }
-  }, [setTalker])
+  }, [])
 
   const initiateConnection = useCallback(async () => {
     const socket = socketRef.current
@@ -294,12 +293,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   }, [roomCode])
 
   const startPushToTalk = useCallback(async () => {
-    if (
-      pressedRef.current
-      || pendingStartRef.current
-      || !voiceReadyRef.current
-      || (activeTalkerRef.current && activeTalkerRef.current !== userIdRef.current)
-    ) return
+    if (pressedRef.current || pendingStartRef.current || !voiceReadyRef.current) return
 
     pressedRef.current = true
     pendingStartRef.current = true
@@ -327,7 +321,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         return
       }
 
-      const       connection = ensureConnection()
+      const connection = ensureConnection()
       const audioTrack = microphoneRef.current.getAudioTracks()[0]
       if (!senderRef.current || !audioTrack || connection.connectionState !== 'connected') {
         throw new Error('Voice is still connecting. Try holding the mic again in a moment.')
@@ -342,7 +336,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       if (!socket?.connected) throw new Error('Room connection is not ready')
       const requestId = `${socket.id}:${pressSequence}`
       currentRequestRef.current = requestId
-      socket.emit('room:ptt-start', { roomCode }, (response = {}) => {
+      socket.emit('room:ptt-start', { roomCode, requestId }, (response = {}) => {
         pendingStartRef.current = false
         if (!pressedRef.current || pressSequence !== pressSequenceRef.current) {
           if (currentRequestRef.current === requestId) currentRequestRef.current = null
@@ -356,7 +350,6 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
           return
         }
 
-        activeRequestRef.current = requestId
         audioTrack.enabled = true
         transmittingRef.current = true
         setIsTransmitting(true)
@@ -404,9 +397,8 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       stopPushToTalk()
       pendingStartRef.current = false
       currentRequestRef.current = null
-      activeRequestRef.current = null
       iceServersReadyRef.current = false
-      setTalker(null)
+      clearTalkers()
       closeConnection()
       setVoiceConnectionStatus('Room connection lost.')
     }
@@ -415,8 +407,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         stopPushToTalk()
         pendingStartRef.current = false
         currentRequestRef.current = null
-        activeRequestRef.current = null
-        setTalker(null)
+        clearTalkers()
         closeConnection()
         setVoiceError('')
         setVoiceConnectionStatus('Waiting for the second listener...')
@@ -448,17 +439,16 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         microphoneRef.current?.getTracks().forEach((track) => track.stop())
         microphoneRef.current = null
         currentRequestRef.current = null
-        activeRequestRef.current = null
-        setTalker(null)
+        clearTalkers()
       }
     }
   }, [
     closeConnection,
+    clearTalkers,
     handleAnswer,
     handleCandidate,
     handleOffer,
     handleTalkerState,
-    setTalker,
     stopPushToTalk,
   ])
 
@@ -479,7 +469,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   }, [isPlaying])
 
   return {
-    activeTalker,
+    activeTalkers,
     attachSocket,
     enableVoicePlayback,
     isTransmitting,

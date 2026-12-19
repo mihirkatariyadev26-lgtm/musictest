@@ -523,9 +523,10 @@ export const initSocket = (httpServer) => {
       const requestId = typeof payload.requestId === "string" && payload.requestId.length <= 128
         ? payload.requestId
         : socket.id;
-      const currentTalker = activeTalkers.get(code);
-      if (currentTalker && currentTalker.socketId !== socket.id) {
-        acknowledge({ granted: false, reason: "Someone else is speaking" });
+      let roomTalkers = activeTalkers.get(code);
+      const currentTalker = roomTalkers?.get(socket.id);
+      if (currentTalker?.requestId === requestId) {
+        acknowledge({ granted: true });
         return;
       }
       if (currentTalker && currentTalker.requestId !== requestId) {
@@ -536,7 +537,11 @@ export const initSocket = (httpServer) => {
           active: false,
         });
       }
-      activeTalkers.set(code, { userId: socket.data.user.id, socketId: socket.id, requestId });
+      if (!roomTalkers) {
+        roomTalkers = new Map();
+        activeTalkers.set(code, roomTalkers);
+      }
+      roomTalkers.set(socket.id, { userId: socket.data.user.id, requestId });
       acknowledge({ granted: true });
       io.to(code).emit("room:ptt-state", {
         roomCode: code,
@@ -547,10 +552,12 @@ export const initSocket = (httpServer) => {
     });
 
     const stopTalking = (code, requestId = null) => {
-      const currentTalker = activeTalkers.get(code);
-      if (!currentTalker || currentTalker.socketId !== socket.id) return;
+      const roomTalkers = activeTalkers.get(code);
+      const currentTalker = roomTalkers?.get(socket.id);
+      if (!currentTalker) return;
       if (requestId && currentTalker.requestId !== requestId) return;
-      activeTalkers.delete(code);
+      roomTalkers.delete(socket.id);
+      if (roomTalkers.size === 0) activeTalkers.delete(code);
       io.to(code).emit("room:ptt-state", {
         roomCode: code,
         userId: currentTalker.userId,
