@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { login, signup } from '../api'
 
-export default function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState('login')
+export default function AuthScreen({ initialMode = 'login', onAuthenticated, onBackToHome }) {
+  const [mode, setMode] = useState(initialMode)
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,40 +20,26 @@ export default function AuthScreen({ onAuthenticated }) {
         ? await login({ email: form.email, password: form.password })
         : await signup({ email: form.email, password: form.password })
       onAuthenticated(session)
-    } catch (submitError) {
-      setError(submitError.message || 'Something went wrong. Try again.')
+    } catch {
+      setError(mode === 'login'
+        ? "Those details didn't quite match. Give them another try."
+        : "Your listening corner couldn't be made just now. Check your details and try again.")
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <main className="auth-shell">
-      <section className="auth-hero">
+    <main className="auth-page">
+      <header className="auth-page-top">
+        <button className="auth-back" type="button" onClick={onBackToHome}>
+          <span aria-hidden="true">←</span> Back home
+        </button>
         <div className="brand">
-          <span className="brand-mark">S</span>
+          <span className="brand-mark">s</span>
           <span className="brand-name">synq</span>
         </div>
-        <h1 className="hero-title">
-          One link.<br />
-          One queue.<br />
-          <span>Perfectly in sync.</span>
-        </h1>
-        <p className="hero-copy">
-          Save the YouTube tracks you love, build a personal playlist, then open a room
-          and listen together - both screens playing the same track at the same moment.
-        </p>
-        <div className="hero-features">
-          <div className="feature"><span>+</span> Paste a YouTube link to add a song</div>
-          <div className="feature"><span>*</span> Host / Guest / Mix listening modes</div>
-          <div className="feature"><span>~</span> Synced dual video previews</div>
-        </div>
-        <div className="hero-wave" aria-hidden="true">
-          {[38, 62, 45, 80, 55, 92, 68, 40, 74, 58].map((height, index) => (
-            <span key={index} style={{ '--bar-height': `${height}%` }} />
-          ))}
-        </div>
-      </section>
+      </header>
 
       <section className="auth-card">
         <div className="auth-tabs" role="tablist" aria-label="Authentication">
@@ -79,13 +65,13 @@ export default function AuthScreen({ onAuthenticated }) {
 
         <div className="auth-card-head">
           <h2>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h2>
-          <p>{mode === 'login' ? 'Pick up where your playlist left off.' : 'Start your shared listening space.'}</p>
+          <p>{mode === 'login' ? 'Your songs are right where you left them.' : 'Make a little room for your music.'}</p>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
           {mode === 'signup' && (
             <label className="field">
-              <span className="field-label">Display name (local only)</span>
+              <span className="field-label">What should we call you?</span>
               <input
                 className="field-input"
                 type="text"
@@ -123,8 +109,9 @@ export default function AuthScreen({ onAuthenticated }) {
             {busy ? 'One moment...' : mode === 'login' ? 'Log in' : 'Create account'}
           </button>
         </form>
-        <p className="auth-note">Connected to backend auth (refresh-token session).</p>
+        <p className="auth-note">A little music goes a long way.</p>
       </section>
+      <p className="auth-page-foot">Made for sharing the songs you love.</p>
     </main>
   )
 }

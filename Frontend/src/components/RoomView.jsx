@@ -21,7 +21,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   const [playerReady, setPlayerReady] = useState(false)
   const [link, setLink] = useState('')
   const [addError, setAddError] = useState('')
-  const [status, setStatus] = useState('Connecting...')
+  const [status, setStatus] = useState('Finding your room...')
   const [participants, setParticipants] = useState([])
   const [playbackOrder, setPlaybackOrder] = useState(room.room?.playbackOrder || 'queue')
   const [chatMessages, setChatMessages] = useState([])
@@ -42,9 +42,13 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
   currentIdRef.current = currentId
 
   const currentSong = songs.find((song) => song.id === currentId) || null
-  const playSource = mode === 'guests' ? 'guest' : mode === 'mix' ? 'mix' : 'host'
   const hostId = toUserId(room.room?.host)
   const actualRole = toUserId(user?.id) === hostId ? 'host' : 'guest'
+  const actualRoleLabel = actualRole === 'host' ? 'You' : 'Special One'
+  const trackPickerLabel = mode === 'mix' ? 'Both of you' : mode === 'guests' ? 'Special One' : 'You'
+  const trackPickerSummary = trackPickerLabel === 'Both of you'
+    ? 'Both can pick'
+    : `${trackPickerLabel} ${trackPickerLabel === 'You' ? 'choose' : 'chooses'} next`
   const canPick = canPickTrack(mode, actualRole)
   const {
     activeTalkers,
@@ -220,7 +224,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
 
   useEffect(() => {
     if (!session?.refreshToken) {
-      setStatus('Not connected - missing session')
+      setStatus('Getting your room ready...')
       return undefined
     }
 
@@ -232,16 +236,16 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
     const detachVoiceSocket = attachVoiceSocket(socket)
 
     socket.on('connect', () => {
-      setStatus('Connected')
+      setStatus('Together now')
       socket.emit('room:join', { roomCode: room.code })
     })
-    socket.on('disconnect', () => setStatus('Disconnected - retrying'))
-    socket.on('connect_error', (err) => setStatus(`Connection failed: ${err.message}`))
-    socket.on('room:error', (data) => setStatus(data?.message || 'Room error'))
-    socket.on('room:full', () => setStatus('Room is full (max 2 listeners)'))
+    socket.on('disconnect', () => setStatus('A small pause... finding your way back'))
+    socket.on('connect_error', () => setStatus('Finding your way back...'))
+    socket.on('room:error', () => setStatus('This room needs a moment. Try returning to your library and joining again.'))
+    socket.on('room:full', () => setStatus('This room is just for two, and both seats are taken.'))
 
     socket.on('room:joined', (data) => {
-      setStatus('Connected')
+      setStatus('Together now')
       setParticipants(data.participants || [])
       if (data.room?.playSource) setMode(data.room.playSource === 'guest' ? 'guests' : data.room.playSource)
       setPlaybackOrder(data.room?.playbackOrder || 'queue')
@@ -372,7 +376,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
     }).then((player) => {
       if (!disposed) playerRef.current = player
     }).catch(() => {
-      if (!disposed) setStatus('YouTube player unavailable')
+      if (!disposed) setStatus("This song isn't ready to play just now. Try another track.")
     })
 
     return () => {
@@ -474,8 +478,8 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
       }
       socketRef.current?.emit('playlist:add', { roomCode: room.code, videoId: song.id })
       setLink('')
-    } catch (err) {
-      setAddError(err.message)
+    } catch {
+      setAddError("That song didn't make it into the shared playlist. Check the link and try again.")
     }
   }
 
@@ -500,8 +504,8 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
           setIsPlaying(false)
         }
       }
-    } catch (err) {
-      setAddError(err.message)
+    } catch {
+      setAddError("That song couldn't leave the shared playlist just now. Please try again.")
     }
   }
 
@@ -517,7 +521,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
           <button className="ghost-btn compact" type="button" onClick={onBack}>Library</button>
         </div>
         <div className="topbar-right">
-          <span className={`sync-badge ${status === 'Connected' ? 'live' : ''}`}>
+          <span className={`sync-badge ${status === 'Together now' ? 'live' : ''}`}>
             <span className="sync-dot" />
             {status}
           </span>
@@ -529,12 +533,12 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
       <main className="room">
         <div className="room-header">
           <div>
-            <p className="eyebrow">LISTENING ROOM</p>
+            <p className="eyebrow">YOUR SHARED LISTENING ROOM</p>
             <h1 className="page-title">{room.name}</h1>
             <p className="page-subtitle">
               Room code <span className="room-code">{room.code}</span> &middot;
-              Invite: {shareUrl || 'available after create'} &middot;
-              Role: <strong>{actualRole}</strong>
+              Invite: {shareUrl || 'link coming soon'} &middot;
+              Role: <strong>{actualRoleLabel}</strong>
             </p>
           </div>
           <span className={`sync-badge ${isPlaying ? 'live' : ''}`}>
@@ -547,7 +551,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
           <section className="stage">
             <div className="stage-head">
               <h2 className="panel-title">Now playing together</h2>
-              <span className="panel-subtitle">One shared player. Playback and queue sync automatically.</span>
+              <span className="panel-subtitle">Same track, same moment — wherever you both are.</span>
             </div>
 
             <div className="video-grid single-video">
@@ -662,7 +666,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   </button>
                 ))}
               </div>
-              {!canPick && <span className="permission-note">Guests can't pick tracks in this mode.</span>}
+              {!canPick && <span className="permission-note">Only {trackPickerLabel} can pick tracks in this mode.</span>}
             </div>
             <audio ref={remoteAudioRef} className="voice-audio" autoPlay playsInline />
             {voiceError && (
@@ -681,7 +685,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                 <div>
                   <h2 className="panel-title">Shared room playlist</h2>
                   <p className="panel-subtitle">
-                    {songs.length} tracks &middot; combined from both listeners &middot; {playSource} source
+                    {songs.length} tracks &middot; shared by both of you &middot; {trackPickerSummary}
                   </p>
                 </div>
               </div>
@@ -720,7 +724,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                           type="button"
                           disabled={!canPick || active}
                           onClick={() => selectSong(song.id)}
-                          title={canPick ? 'Play this track' : 'Track selection is locked for guests'}
+                          title={canPick ? 'Play this track' : `Only ${trackPickerLabel} can pick tracks in this mode.`}
                         >
                           {active ? 'Playing' : 'Pick'}
                         </button>
@@ -772,7 +776,7 @@ export default function RoomView({ room, songs, user, session, onAddSong, onDele
                   aria-label="Chat message"
                   maxLength={1000}
                 />
-                <button className="queue-action" type="submit" disabled={!chatText.trim() || status !== 'Connected'}>
+                <button className="queue-action" type="submit" disabled={!chatText.trim() || status !== 'Together now'}>
                   Send
                 </button>
               </form>

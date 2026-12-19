@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-const AUTOPLAY_ERROR = 'Tap Enable voice to hear the other listener.'
+const AUTOPLAY_ERROR = 'Tap Enable voice to hear your person.'
 
 export default function useRoomVoice({ roomCode, userId, isPlaying }) {
   const [activeTalkers, setActiveTalkers] = useState([])
   const [isTransmitting, setIsTransmitting] = useState(false)
   const [voiceReady, setVoiceReady] = useState(false)
   const [voiceError, setVoiceError] = useState('')
-  const [voiceConnectionStatus, setVoiceConnectionStatus] = useState('Waiting for the second listener...')
+  const [voiceConnectionStatus, setVoiceConnectionStatus] = useState('Your person will be here soon. The mic is waiting.')
   const [needsEnableVoice, setNeedsEnableVoice] = useState(false)
 
   const socketRef = useRef(null)
@@ -65,7 +65,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     let connection = connectionRef.current
     if (!connection) {
       if (typeof window.RTCPeerConnection !== 'function') {
-        throw new Error('This browser does not support WebRTC voice')
+        throw new Error('Voice is not available here.')
       }
 
       connection = new window.RTCPeerConnection({
@@ -97,31 +97,25 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         if (connection.connectionState === 'connected') {
           setVoiceReady(true)
           setVoiceError('')
-          setVoiceConnectionStatus('Voice connected. Hold the mic button to talk.')
+          setVoiceConnectionStatus("You're connected. Hold the mic to say hello.")
         } else if (connection.connectionState === 'failed') {
           setVoiceReady(false)
-          const hasTurn = iceServersRef.current.some(({ urls }) => (
-            (Array.isArray(urls) ? urls : [urls]).some((url) => /^turns?:/i.test(url))
-          ))
-          const error = hasTurn
-            ? 'Voice connection failed. Check the TURN server address, credentials, and firewall.'
-            : 'Voice connection failed. Check that both listeners can connect directly; restrictive networks may need a relay.'
-          setVoiceError(error)
-          setVoiceConnectionStatus('The peer connection failed.')
+          setVoiceError("Your voices couldn't quite find each other. Try again in a moment.")
+          setVoiceConnectionStatus('The conversation needs a moment.')
         } else if (connection.connectionState === 'disconnected') {
           setVoiceReady(false)
-          setVoiceError('Voice connection interrupted. Reconnecting...')
-          setVoiceConnectionStatus('Voice connection interrupted; checking the network path...')
+          setVoiceError('The conversation paused for a moment. Finding its way back...')
+          setVoiceConnectionStatus('Bringing your voices together again...')
         } else if (connection.connectionState === 'connecting') {
-          setVoiceConnectionStatus('Negotiated signaling; checking the network path...')
+          setVoiceConnectionStatus('Bringing your voices together...')
         }
       }
       connection.oniceconnectionstatechange = () => {
         if (connectionRef.current !== connection || voiceReadyRef.current) return
         if (connection.iceConnectionState === 'checking') {
-          setVoiceConnectionStatus('Checking the direct network connection...')
+          setVoiceConnectionStatus('Finding the clearest path for your voices...')
         } else if (connection.iceConnectionState === 'failed') {
-          setVoiceConnectionStatus('Network checks failed before voice could connect.')
+          setVoiceConnectionStatus("Your voices couldn't quite find each other. Try again in a moment.")
         }
       }
       connectionRef.current = connection
@@ -146,37 +140,34 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     if (!offer || from === userIdRef.current) return
     if (!iceServersReadyRef.current) {
       pendingOfferRef.current = { offer, from }
-      setVoiceConnectionStatus('Waiting for room voice settings before answering...')
+      setVoiceConnectionStatus('One moment - getting the room ready for a conversation...')
       return
     }
     try {
-      setVoiceConnectionStatus('Offer received; preparing an answer...')
+      setVoiceConnectionStatus('Making room for your voice...')
       const connection = ensureConnection()
       await connection.setRemoteDescription(offer)
       const transceiver = connection.getTransceivers()
         .find((item) => item.mid !== null && item.receiver.track.kind === 'audio')
-      if (!transceiver) throw new Error('The peer offer did not include an audio channel')
+      if (!transceiver) throw new Error('Your voice could not join just yet.')
       transceiver.direction = 'sendrecv'
       senderRef.current = transceiver.sender
       await addPendingCandidates(connection)
       const answer = await connection.createAnswer()
       await connection.setLocalDescription(answer)
-      setVoiceConnectionStatus('Answer sent; checking the network path...')
+      setVoiceConnectionStatus('Almost there - bringing both voices together...')
       const socket = socketRef.current
       socket?.timeout(5000).emit('webrtc:answer', {
         roomCode,
         answer: connection.localDescription,
       }, (error, response = {}) => {
         if (error || !response.accepted) {
-          const message = error
-            ? 'The room server did not confirm that it relayed the voice answer.'
-            : response.reason || 'The room server rejected the voice answer.'
-          setVoiceError(message)
-          setVoiceConnectionStatus('Could not relay the voice answer.')
+          setVoiceError('Your voice could not join just yet. Please try again.')
+          setVoiceConnectionStatus('Taking a moment to find the conversation...')
         }
       })
-    } catch (error) {
-      setVoiceError(error.message || 'Could not establish voice connection')
+    } catch {
+      setVoiceError('Your voice could not join just yet. Please try again.')
     }
   }, [addPendingCandidates, ensureConnection, roomCode])
 
@@ -185,11 +176,11 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     try {
       const connection = connectionRef.current
       if (!connection) throw new Error('Voice connection is not initialized')
-      setVoiceConnectionStatus('Answer received; checking the network path...')
+      setVoiceConnectionStatus('Almost there - bringing both voices together...')
       await connection.setRemoteDescription(answer)
       await addPendingCandidates(connection)
-    } catch (error) {
-      setVoiceError(error.message || 'Could not establish voice connection')
+    } catch {
+      setVoiceError('Your voice could not join just yet. Please try again.')
     }
   }, [addPendingCandidates])
 
@@ -206,8 +197,8 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       } else {
         pendingCandidatesRef.current.push(candidate)
       }
-    } catch (error) {
-      setVoiceError(error.message || 'Could not connect voice')
+    } catch {
+      setVoiceError('Your voice lost its way for a moment. Please try again.')
     }
   }, [ensureConnection])
 
@@ -251,26 +242,23 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       connection = ensureConnection(true)
       if (connection.signalingState !== 'stable') return
       offerInProgressRef.current = true
-      setVoiceConnectionStatus('Creating a voice offer...')
+      setVoiceConnectionStatus('Getting your voices ready...')
       const offer = await connection.createOffer()
       await connection.setLocalDescription(offer)
       offerMadeRef.current = true
-      setVoiceConnectionStatus('Offer sent; waiting for the other listener to answer...')
+      setVoiceConnectionStatus('Waiting for your person to join the conversation...')
       socket.timeout(5000).emit('webrtc:offer', {
         roomCode,
         offer: connection.localDescription,
       }, (error, response = {}) => {
         if (error || !response.accepted) {
-          const message = error
-            ? 'The room server did not confirm that it relayed the voice offer.'
-            : response.reason || 'The room server rejected the voice offer.'
-          setVoiceError(message)
-          setVoiceConnectionStatus('Could not relay the voice offer.')
+          setVoiceError('Your voice could not join just yet. Please try again.')
+          setVoiceConnectionStatus('Taking a moment to find the conversation...')
         }
       })
-    } catch (error) {
+    } catch {
       offerMadeRef.current = false
-      setVoiceError(error.message || 'Could not start voice connection')
+      setVoiceError('Your voice could not join just yet. Please try again.')
     } finally {
       offerInProgressRef.current = false
     }
@@ -302,7 +290,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Microphone access is not available in this browser')
+        throw new Error('Please allow microphone access to talk.')
       }
       if (!microphoneRef.current) {
         microphoneRef.current = await navigator.mediaDevices.getUserMedia({
@@ -324,7 +312,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       const connection = ensureConnection()
       const audioTrack = microphoneRef.current.getAudioTracks()[0]
       if (!senderRef.current || !audioTrack || connection.connectionState !== 'connected') {
-        throw new Error('Voice is still connecting. Try holding the mic again in a moment.')
+        throw new Error('The mic is still waking up. Try holding it again in a moment.')
       }
       await senderRef.current.replaceTrack(audioTrack)
       if (!pressedRef.current || pressSequence !== pressSequenceRef.current) {
@@ -333,7 +321,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       }
 
       const socket = socketRef.current
-      if (!socket?.connected) throw new Error('Room connection is not ready')
+      if (!socket?.connected) throw new Error('The room is finding its way back. Try again in a moment.')
       const requestId = `${socket.id}:${pressSequence}`
       currentRequestRef.current = requestId
       socket.emit('room:ptt-start', { roomCode, requestId }, (response = {}) => {
@@ -346,7 +334,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         if (!response.granted) {
           pressedRef.current = false
           currentRequestRef.current = null
-          setVoiceError(response.reason || 'Push-to-talk is unavailable')
+          setVoiceError('The mic is having a little pause. Try holding it again in a moment.')
           return
         }
 
@@ -354,7 +342,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         transmittingRef.current = true
         setIsTransmitting(true)
       })
-    } catch (error) {
+    } catch {
       pendingStartRef.current = false
       if (pressSequence === pressSequenceRef.current) {
         pressedRef.current = false
@@ -362,7 +350,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         microphoneRef.current?.getAudioTracks().forEach((track) => {
           track.enabled = false
         })
-        setVoiceError(error.message || 'Could not access the microphone')
+        setVoiceError('Allow microphone access to talk, then try again.')
       }
     }
   }, [ensureConnection, roomCode])
@@ -377,8 +365,8 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       setVoiceError('')
       setVoiceConnectionStatus(
         Array.isArray(participants) && participants.length > 1
-          ? 'Preparing the voice connection...'
-          : 'Waiting for the second listener...',
+          ? 'Bringing both voices together...'
+          : 'Your person will be here soon. The mic is waiting.',
       )
       const pendingOffer = pendingOfferRef.current
       pendingOfferRef.current = null
@@ -386,7 +374,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
     }
     const onUserJoined = ({ participants } = {}) => {
       if (Array.isArray(participants) && participants.length > 1) {
-        setVoiceConnectionStatus('Waiting for the joining listener to start voice...')
+        setVoiceConnectionStatus('Your person is here. Getting the conversation ready...')
       }
     }
     const onTalkerState = (payload) => handleTalkerState(payload)
@@ -400,7 +388,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       iceServersReadyRef.current = false
       clearTalkers()
       closeConnection()
-      setVoiceConnectionStatus('Room connection lost.')
+      setVoiceConnectionStatus("A little pause - we're finding your room again.")
     }
     const onUserLeft = ({ participants } = {}) => {
       if (Array.isArray(participants) && participants.length < 2) {
@@ -410,7 +398,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         clearTalkers()
         closeConnection()
         setVoiceError('')
-        setVoiceConnectionStatus('Waiting for the second listener...')
+        setVoiceConnectionStatus('Your person will be here soon. The mic is waiting.')
       }
     }
 
@@ -458,7 +446,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
       setVoiceError((current) => current === AUTOPLAY_ERROR ? '' : current)
     }).catch(() => {
       setNeedsEnableVoice(true)
-      setVoiceError('Voice audio could not start. Check your browser audio settings.')
+      setVoiceError("We couldn't play their voice just yet. Check your sound and try again.")
     })
   }, [])
 

@@ -1,17 +1,17 @@
 export const ACCESS_MODES = [
   {
     id: 'host',
-    label: 'Host only',
-    description: 'Only the host can pick the next track.',
-    icon: 'H',
-    short: 'Host picks',
+    label: 'You',
+    description: 'Only you can pick the next track.',
+    icon: 'Y',
+    short: 'You pick',
   },
   {
     id: 'guests',
-    label: 'Guests',
-    description: 'Guests pick tracks. The host still drives playback.',
-    icon: 'G',
-    short: 'Guests pick',
+    label: 'Special One',
+    description: 'Your special one picks tracks. You stay in charge of playback.',
+    icon: '♡',
+    short: 'Special one picks',
   },
   {
     id: 'mix',
@@ -44,6 +44,6 @@ export const DEMO_SONGS = [
 ]
 
 export const ROLE_OPTIONS = [
-  { id: 'host', label: 'Host' },
-  { id: 'guest', label: 'Guest' },
+  { id: 'host', label: 'You' },
+  { id: 'guest', label: 'Special One' },
 ]

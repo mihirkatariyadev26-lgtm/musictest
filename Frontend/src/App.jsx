@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   addSong as apiAddSong,
   createRoom as apiCreateRoom,
   fetchSongs,
   getStoredSession,
+  getRoomHistory,
   logout as apiLogout,
   removeSong as apiRemoveSong,
   restoreSession,
   SESSION_KEY,
 } from './api'
 import AuthScreen from './components/AuthScreen'
+import LandingPage from './components/LandingPage'
 import Library from './components/Library'
 import RoomView from './components/RoomView'
 
@@ -20,7 +22,13 @@ export default function App() {
   const [songs, setSongs] = useState([])
   const [roomSongs, setRoomSongs] = useState([])
   const [loadingSongs, setLoadingSongs] = useState(false)
+  const [roomHistory, setRoomHistory] = useState([])
+  const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState('')
   const [room, setRoom] = useState(null)
+  const [authMode, setAuthMode] = useState(null)
+  const [hasEnteredApp, setHasEnteredApp] = useState(false)
+  const historyRequestRef = useRef(0)
 
   const user = session?.user || null
 
@@ -31,6 +39,30 @@ export default function App() {
       setSession(restored)
     })
     return () => { active = false }
+  }, [])
+
+  const loadRoomHistory = useCallback(async (userId) => {
+    const requestId = ++historyRequestRef.current
+    if (!userId) {
+      setRoomHistory([])
+      setHistoryError('')
+      setLoadingHistory(false)
+      return
+    }
+
+    setLoadingHistory(true)
+    setHistoryError('')
+    try {
+      const history = await getRoomHistory(userId)
+      if (requestId !== historyRequestRef.current) return
+      setRoomHistory(history)
+    } catch {
+      if (requestId !== historyRequestRef.current) return
+      setRoomHistory([])
+      setHistoryError('Your shared moments are taking a little breather. For now, the next one is only a song away.')
+    } finally {
+      if (requestId === historyRequestRef.current) setLoadingHistory(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -61,8 +93,23 @@ export default function App() {
     loadSongs(user.id)
   }, [user?.id, loadSongs])
 
+  useEffect(() => {
+    void loadRoomHistory(user?.id)
+  }, [user?.id, loadRoomHistory])
+
   function handleAuthenticated(nextSession) {
+    setAuthMode(null)
     setSession(nextSession)
+  }
+
+  function handleLandingAction(mode) {
+    setHasEnteredApp(true)
+    setAuthMode(session ? null : mode)
+  }
+
+  function handleBackToHome() {
+    setAuthMode(null)
+    setHasEnteredApp(false)
   }
 
   const replaceSongsFromRoom = useCallback((videoIds) => {
@@ -97,7 +144,7 @@ export default function App() {
       setRoomSongs(songs)
       setRoom({
         code: existing.roomCode,
-        name: options.name || existing.roomCode,
+        name: options.name || existing.name || existing.roomCode,
         mode: existing.playSource === 'guest' ? 'guests' : (existing.playSource || 'host'),
         shareUrl: `${API_BASE}/room/${existing.roomCode}`,
         room: existing,
@@ -105,11 +152,15 @@ export default function App() {
       return
     }
 
-    const data = await apiCreateRoom({ hostUserId: user.id, playSource: options.mode })
+    const data = await apiCreateRoom({
+      hostUserId: user.id,
+      playSource: options.mode,
+      name: options.name,
+    })
     setRoomSongs(songs)
     setRoom({
       code: data.room.roomCode,
-      name: options.name || 'My room',
+      name: data.room.name || options.name || 'My room',
       mode: options.mode || 'host',
       shareUrl: data.shareUrl,
       room: data.room,
@@ -118,13 +169,34 @@ export default function App() {
 
   async function handleLogout() {
     await apiLogout()
+    setAuthMode(null)
     setSession(null)
+    setHasEnteredApp(false)
     setRoom(null)
     setSongs([])
     setRoomSongs([])
   }
 
-  if (!session) return <AuthScreen onAuthenticated={handleAuthenticated} />
+  const landingPage = (
+    <LandingPage
+      onStartListening={() => handleLandingAction('signup')}
+      onLogIn={() => handleLandingAction('login')}
+    />
+  )
+
+  if (!hasEnteredApp) return landingPage
+
+  if (!session && authMode) {
+    return (
+      <AuthScreen
+        initialMode={authMode}
+        onAuthenticated={handleAuthenticated}
+        onBackToHome={handleBackToHome}
+      />
+    )
+  }
+
+  if (!session) return landingPage
 
   if (room) {
     return (
@@ -136,7 +208,10 @@ export default function App() {
         onAddSong={handleAddSong}
         onDeleteSong={handleDeleteSong}
         onRoomPlaylist={replaceSongsFromRoom}
-        onBack={() => setRoom(null)}
+        onBack={() => {
+          setRoom(null)
+          void loadRoomHistory(user?.id)
+        }}
       />
     )
   }
@@ -146,9 +221,13 @@ export default function App() {
       user={user}
       songs={songs}
       loadingSongs={loadingSongs}
+      roomHistory={roomHistory}
+      loadingHistory={loadingHistory}
+      historyError={historyError}
       onAddSong={handleAddSong}
       onDeleteSong={handleDeleteSong}
       onCreateRoom={handleCreateRoom}
+      onRefreshHistory={() => loadRoomHistory(user?.id)}
       onLogout={handleLogout}
     />
   )

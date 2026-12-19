@@ -3,7 +3,29 @@ import { getRoom } from '../api'
 import { ACCESS_MODES } from '../constants'
 import { displayName, thumbnailUrl } from '../utils'
 
-export default function Library({ user, songs, loadingSongs, onAddSong, onDeleteSong, onCreateRoom, onLogout }) {
+function formatMomentDate(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'A past room'
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(date)
+}
+
+export default function Library({
+  user,
+  songs,
+  loadingSongs,
+  roomHistory,
+  loadingHistory,
+  historyError,
+  onAddSong,
+  onDeleteSong,
+  onCreateRoom,
+  onRefreshHistory,
+  onLogout,
+}) {
   const [link, setLink] = useState('')
   const [roomName, setRoomName] = useState('Late night listening')
   const [mode, setMode] = useState('host')
@@ -13,6 +35,8 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
   const [adding, setAdding] = useState(false)
   const [creating, setCreating] = useState(false)
   const [joining, setJoining] = useState(false)
+  const [openingRoomCode, setOpeningRoomCode] = useState('')
+  const [historyActionError, setHistoryActionError] = useState('')
 
   async function handleAdd(event) {
     event.preventDefault()
@@ -22,8 +46,8 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
     try {
       await onAddSong(link)
       setLink('')
-    } catch (addError) {
-      setError(addError.message)
+    } catch {
+      setError("That song didn't make it into your playlist. Check the link and try again.")
     } finally {
       setAdding(false)
     }
@@ -34,8 +58,8 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
     setCreating(true)
     try {
       await onCreateRoom({ name: roomName.trim(), mode })
-    } catch (createError) {
-      setError(createError.message)
+    } catch {
+      setError("Your listening room couldn't open just yet. Please try again.")
     } finally {
       setCreating(false)
     }
@@ -49,11 +73,34 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
     try {
       const roomDoc = await getRoom(joinCode.trim())
       const mappedMode = roomDoc.playSource === 'guest' ? 'guests' : (roomDoc.playSource || 'host')
-      await onCreateRoom({ name: `Room ${roomDoc.roomCode}`, mode: mappedMode, existing: roomDoc })
-    } catch (err) {
-      setJoinError(err.message)
+      await onCreateRoom({
+        name: roomDoc.name || `Room ${roomDoc.roomCode}`,
+        mode: mappedMode,
+        existing: roomDoc,
+      })
+    } catch {
+      setJoinError("We couldn't find that room. Double-check the code and try again.")
     } finally {
       setJoining(false)
+    }
+  }
+
+  async function handleRevisitMoment(moment) {
+    setHistoryActionError('')
+    setOpeningRoomCode(moment.roomCode)
+    try {
+      const roomDoc = await getRoom(moment.roomCode)
+      const mappedMode = roomDoc.playSource === 'guest' ? 'guests' : (roomDoc.playSource || 'host')
+      await onCreateRoom({
+        name: roomDoc.name || moment.name || `Room ${roomDoc.roomCode}`,
+        mode: mappedMode,
+        existing: roomDoc,
+      })
+    } catch {
+      setHistoryActionError('This room seems to have drifted out of reach. Try another memory or start a new one.')
+      if (onRefreshHistory) void onRefreshHistory()
+    } finally {
+      setOpeningRoomCode('')
     }
   }
 
@@ -75,74 +122,94 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
 
       <main className="library">
         <div className="library-header">
-          <p className="eyebrow">PERSONAL SPACE</p>
-          <h1 className="page-title">Your music, ready to share.</h1>
-          <p className="page-subtitle">Add YouTube links to your playlist, then open a room to listen together.</p>
+          <p className="eyebrow">YOUR LISTENING CORNER</p>
+          <h1 className="page-title">A little space for your favorite songs.</h1>
+          <p className="page-subtitle">Save a link. Start a room. Let the soundtrack find you both.</p>
         </div>
 
         <div className="library-grid">
-          <section className="panel playlist-panel">
-            <div className="panel-head">
-              <div className="panel-heading">
-                <span className="panel-icon" aria-hidden="true">♫</span>
-                <div>
-                  <h2 className="panel-title">Playlist</h2>
-                  <p className="panel-subtitle">{songs.length} {songs.length === 1 ? 'track' : 'tracks'} saved</p>
+          <div className="library-left-column">
+            <section className="panel playlist-panel">
+              <div className="panel-head">
+                <div className="panel-heading">
+                  <span className="panel-icon" aria-hidden="true">♫</span>
+                  <div>
+                    <h2 className="panel-title">Playlist</h2>
+                    <p className="panel-subtitle">{songs.length} {songs.length === 1 ? 'track' : 'tracks'} saved</p>
+                  </div>
                 </div>
+                <span className="panel-badge">only you can edit</span>
               </div>
-              <span className="panel-badge">only you can edit</span>
-            </div>
 
-            <form className="add-form" onSubmit={handleAdd}>
-              <label className="field-label" htmlFor="song-link">Add a YouTube link</label>
-              <div className="input-row">
-                <input
-                  id="song-link"
-                  className="text-input"
-                  type="url"
-                  value={link}
-                  onChange={(event) => setLink(event.target.value)}
-                  placeholder="https://www.youtube.com/watch?v=..."
-                />
-                <button className="primary-btn" type="submit" disabled={adding || !link.trim()}>
-                  {adding ? 'Adding...' : 'Add song'}
-                </button>
-              </div>
-              {error && <p className="form-error" role="alert">{error}</p>}
-              <p className="hint">We parse the video ID and save it to your backend playlist.</p>
-            </form>
+              <form className="add-form" onSubmit={handleAdd}>
+                <label className="field-label" htmlFor="song-link">Add a YouTube link</label>
+                <div className="input-row">
+                  <input
+                    id="song-link"
+                    className="text-input"
+                    type="url"
+                    value={link}
+                    onChange={(event) => setLink(event.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=..."
+                  />
+                  <button className="primary-btn" type="submit" disabled={adding || !link.trim()}>
+                    {adding ? 'Adding...' : 'Add song'}
+                  </button>
+                </div>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <p className="hint">Add a YouTube link to bring a favorite into your playlist.</p>
+              </form>
 
-            {loadingSongs ? (
-              <p className="empty-state">Loading your playlist...</p>
-            ) : songs.length === 0 ? (
-              <div className="empty-state">
-                <span>S</span>
-                <p>Your playlist is empty. Paste a YouTube link above to add the first track.</p>
+              {loadingSongs ? (
+                <p className="empty-state">Loading your playlist...</p>
+              ) : songs.length === 0 ? (
+                <div className="empty-state">
+                  <span>S</span>
+                  <p>Your playlist is empty. Paste a YouTube link above to add the first track.</p>
+                </div>
+              ) : (
+                <ul className="song-list">
+                  {songs.map((song, index) => (
+                    <li className="song-row" key={song.id}>
+                      <span className="song-index">{String(index + 1).padStart(2, '0')}</span>
+                      <img className="thumb" src={thumbnailUrl(song.id)} alt="" />
+                      <div className="song-meta">
+                        <span className="song-title">{song.title}</span>
+                        <span className="song-sub">{song.channel} &middot; {song.duration}</span>
+                      </div>
+                      <button
+                        className="icon-btn"
+                        type="button"
+                        aria-label={`Remove ${song.title}`}
+                        title="Remove from playlist"
+                        onClick={() => onDeleteSong(song.id)}
+                      >
+                        x
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <aside className="listening-note" aria-labelledby="listening-note-title">
+              <div className="listening-note-art" aria-hidden="true">
+                <span className="listening-vinyl"><i /></span>
+                <span className="listening-note-heart">♡</span>
+                <span className="listening-note-spark">✦</span>
               </div>
-            ) : (
-              <ul className="song-list">
-                {songs.map((song, index) => (
-                  <li className="song-row" key={song.id}>
-                    <span className="song-index">{String(index + 1).padStart(2, '0')}</span>
-                    <img className="thumb" src={thumbnailUrl(song.id)} alt="" />
-                    <div className="song-meta">
-                      <span className="song-title">{song.title}</span>
-                      <span className="song-sub">{song.channel} &middot; {song.duration}</span>
-                    </div>
-                    <button
-                      className="icon-btn"
-                      type="button"
-                      aria-label={`Remove ${song.title}`}
-                      title="Remove from playlist"
-                      onClick={() => onDeleteSong(song.id)}
-                    >
-                      x
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+              <div className="listening-note-copy">
+                <p className="eyebrow">A LITTLE LISTENING NOTE</p>
+                <h2 id="listening-note-title">Some songs feel like a hug.</h2>
+                <p>Keep one ready for the next time you miss them.</p>
+              </div>
+            </aside>
+
+            <aside className="library-quote" aria-label="A little thought for your listening corner">
+              <blockquote>Somewhere between your song and mine, the miles disappear.</blockquote>
+              <p>A little thought for your person</p>
+            </aside>
+          </div>
 
           <section className="panel room-setup">
             <div className="panel-head">
@@ -150,7 +217,7 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
                 <span className="panel-icon" aria-hidden="true">◎</span>
                 <div>
                   <h2 className="panel-title">Start a listening room</h2>
-                  <p className="panel-subtitle">Invite someone in and stay perfectly in sync.</p>
+                  <p className="panel-subtitle">Invite your person and make a soundtrack together.</p>
                 </div>
               </div>
             </div>
@@ -164,6 +231,7 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
                 value={roomName}
                 onChange={(event) => setRoomName(event.target.value)}
                 placeholder="Friday night mix"
+                maxLength={60}
                 required
               />
 
@@ -212,12 +280,74 @@ export default function Library({ user, songs, loadingSongs, onAddSong, onDelete
                 <span className="stat-label">tracks in queue</span>
               </div>
               <div className="stat">
-                <span className="stat-value">200-200</span>
-                <span className="stat-label">dual video view</span>
+                <span className="stat-value">2</span>
+                <span className="stat-label">listeners in sync</span>
               </div>
             </div>
           </section>
         </div>
+
+        <section className="panel past-moments" aria-labelledby="past-moments-title">
+          <div className="panel-head">
+            <div className="panel-heading">
+              <span className="panel-icon moments-icon" aria-hidden="true">♡</span>
+              <div>
+                <h2 className="panel-title" id="past-moments-title">Past beautiful moments</h2>
+                <p className="panel-subtitle">Listening rooms you have made or shared with someone.</p>
+              </div>
+            </div>
+            <span className="panel-badge">
+              {historyError ? 'taking a breather' : `${roomHistory.length} ${roomHistory.length === 1 ? 'room' : 'rooms'}`}
+            </span>
+          </div>
+
+          {historyError && (
+            <div className="moments-empty" role="status">
+              <span aria-hidden="true">♫</span>
+              <p>{historyError}</p>
+            </div>
+          )}
+          {historyActionError && <p className="form-error" role="alert">{historyActionError}</p>}
+          {historyError ? null : loadingHistory ? (
+            <p className="moments-empty">Gathering your shared rooms...</p>
+          ) : roomHistory.length === 0 ? (
+            <div className="moments-empty">
+              <span aria-hidden="true">♫</span>
+              <p>No shared rooms just yet. Your first little listening memory is waiting.</p>
+            </div>
+          ) : (
+            <ul className="moments-list">
+              {roomHistory.map((moment) => (
+                <li className="moment-card" key={moment.roomCode}>
+                  {moment.currentVideoId ? (
+                    <img
+                      className="moment-art"
+                      src={thumbnailUrl(moment.currentVideoId)}
+                      alt=""
+                    />
+                  ) : (
+                    <span className="moment-art moment-art-empty" aria-hidden="true">♫</span>
+                  )}
+                  <div className="moment-copy">
+                    <h3>{moment.name || 'A beautiful moment'}</h3>
+                    <p>Room {moment.roomCode} <span aria-hidden="true">·</span> Started {formatMomentDate(moment.createdAt)}</p>
+                    <span className="moment-status">
+                      {moment.currentVideoId ? 'A soundtrack was shared here' : 'Ready for another song'}
+                    </span>
+                  </div>
+                  <button
+                    className="queue-action moment-open"
+                    type="button"
+                    disabled={Boolean(openingRoomCode)}
+                    onClick={() => handleRevisitMoment(moment)}
+                  >
+                    {openingRoomCode === moment.roomCode ? 'Opening...' : 'Revisit room'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </main>
     </div>
   )

@@ -154,7 +154,7 @@ export async function fetchSongs(userId) {
 
 export async function addSong(userId, link) {
   const id = getYouTubeId(link)
-  if (!id) throw new Error('Paste a valid YouTube link or an 11-character video ID.')
+  if (!id) throw new Error("That link doesn't sound like a YouTube song yet. Give it another try.")
   const data = await request(`/api/users/${userId}/youtube-link`, {
     method: 'POST',
     body: JSON.stringify({ link }),
@@ -172,12 +172,28 @@ export async function removeSong(userId, videoId) {
   return videoId
 }
 
-export async function createRoom({ hostUserId, playSource }) {
+export async function createRoom({ hostUserId, playSource, name }) {
   const data = await request('/api/rooms', {
     method: 'POST',
-    body: JSON.stringify({ hostUserId, playSource }),
+    body: JSON.stringify({ hostUserId, playSource, name }),
   })
   return data
+}
+
+export async function getRoomHistory(userId) {
+  let data
+  try {
+    data = await request(`/api/rooms/history?userId=${encodeURIComponent(userId)}`)
+  } catch (error) {
+    if (error.status === 404) {
+      throw new Error('Your shared moments are taking a little breather. For now, the next one is only a song away.')
+    }
+    throw error
+  }
+  if (!Array.isArray(data.rooms)) {
+    throw new Error('Your shared moments are taking a little breather. For now, the next one is only a song away.')
+  }
+  return data.rooms
 }
 
 export async function getRoom(roomCode) {

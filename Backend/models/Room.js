@@ -9,15 +9,23 @@ const roomSchema = new mongoose.Schema(
       index: true,
       trim: true,
     },
+    name: {
+      type: String,
+      trim: true,
+      maxlength: 60,
+      default: "Late night listening",
+    },
     host: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      index: true,
     },
     guest: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
+      index: true,
     },
     // "music" = song/audio playback mode, "voice" = mic/voice mode (UI toggle)
     mode: {
