@@ -993,13 +993,15 @@ button:active {
 }
 
 .video-grid.single-video {
-  grid-template-columns: minmax(0, 720px);
-  max-width: 760px;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 1100px;
   margin-inline: auto;
 }
 
 .video-tile {
-  width: 200px;
+  width: 100%;
+  min-width: 0;
 }
 
 .video-label {
@@ -1034,8 +1036,9 @@ button:active {
 
 .video-frame {
   position: relative;
-  width: 200px;
-  height: 200px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 16px;
@@ -1065,13 +1068,12 @@ button:active {
 .video-embed {
   position: absolute;
   top: 0;
-  left: 50%;
+  left: 0;
   z-index: 1;
-  width: 356px;
-  height: 200px;
+  width: 100%;
+  height: 100%;
   border: 0;
   pointer-events: none;
-  transform: translateX(-50%);
 }
 
 .video-overlay {
@@ -1630,14 +1632,13 @@ button:active {
 
   .video-tile,
   .video-frame {
-    width: min(100%, 200px);
+    width: 100%;
     max-width: 100%;
     margin-inline: auto;
   }
 
   .video-frame {
-    height: auto;
-    aspect-ratio: 1;
+    aspect-ratio: 16 / 9;
   }
 
   .now-playing {

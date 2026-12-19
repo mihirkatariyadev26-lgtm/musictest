@@ -381,6 +381,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         ? iceServers
         : [{ urls: 'stun:stun.l.google.com:19302' }]
       iceServersReadyRef.current = true
+      setVoiceError('')
       setVoiceConnectionStatus(
         Array.isArray(participants) && participants.length > 1
           ? 'Preparing the voice connection...'
@@ -417,6 +418,7 @@ export default function useRoomVoice({ roomCode, userId, isPlaying }) {
         activeRequestRef.current = null
         setTalker(null)
         closeConnection()
+        setVoiceError('')
         setVoiceConnectionStatus('Waiting for the second listener...')
       }
     }
